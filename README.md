@@ -98,3 +98,27 @@ Badges, défis entre deux amis, audio de prononciation (Web Speech API), rappel 
 - **Inscription impossible / « email rate limit »** → désactivez *Confirm email* (étape 3).
 - **Le classement ou le chat ne marchent pas** → `supabase.sql` n'a pas été exécuté en entier : relancez-le.
 - **Je ne vois pas mes modifications** → changez la version du cache dans `sw.js`, ou rechargez en vidant le cache.
+
+## ⚔️ Duels entre amis
+
+- Onglet **Groupe → Duels** : choisissez un ami et un thème ; vous jouez chacun de votre côté, sur les mêmes 8 questions.
+- Points : 10 par bonne réponse, **+20 pour le gagnant**, +10 chacun en cas d'égalité.
+- Le score de l'adversaire reste caché tant que les deux n'ont pas joué.
+- Mise en place : coller `duel.sql` dans Supabase > SQL Editor (une seule fois, relançable sans risque).
+- ⚠️ Les duels mémorisent les questions par leur position dans `questions.js` : **ajoutez toujours les nouvelles questions à la fin** de la liste, sans en supprimer ni réordonner.
+
+
+## Mise à jour v3 : style « réseau social léger »
+1. Supabase > SQL Editor > New query : collez `duel.sql` (si pas déjà fait) puis Run.
+2. Nouvelle requête : collez `social.sql` puis Run.
+3. GitHub : envoyez `app.js`, `style.css`, `sw.js` (et `index.html`) en remplaçant les anciens. Ne touchez pas à `config.js`.
+4. Rouvrez l'application et rechargez la page.
+
+## Mise à jour v4 : stories, profils, couleurs bleues
+1. Supabase > SQL Editor > nouvelle requête : collez `stories.sql` puis Run.
+2. GitHub : remplacez `app.js`, `style.css`, `sw.js`, `index.html`, `manifest.json`. Ne touchez pas à `config.js`.
+
+
+## Mise à jour v5 : thème noir/blanc, photos, messages privés
+1. Base de données : `media.sql` (déjà appliqué si Claude est connecté à Supabase).
+2. GitHub : remplacez `app.js`, `style.css`, `sw.js`. Ne touchez pas à `config.js`.

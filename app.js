@@ -40,6 +40,12 @@
     unread: 0,
     duelsTodo: 0,
     poll: null,
+    stories: [],
+    storiesOk: true,
+    hasMedia: false,
+    dmWith: null,
+    unreadDm: 0,
+    profileId: null,
     stats: { points: 0, streak: 0, dailyDone: false },
     booted: false
   };
@@ -70,8 +76,56 @@
     const rnd = seededRandom("word-" + todayKey());
     return window.WORDS[Math.floor(rnd() * window.WORDS.length)];
   };
-  const COLORS = ["#4f46e5", "#0891b2", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#dc2626", "#0d9488"];
-  const avatar = (name, size = 40) => {
+  const COLORS = ["#1877f2", "#0891b2", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#dc2626", "#0d9488"];
+  const STORY_BG = ["linear-gradient(160deg,#1877f2,#42a5f5)", "linear-gradient(160deg,#7c3aed,#ec4899)", "linear-gradient(160deg,#059669,#34d399)", "linear-gradient(160deg,#f59e0b,#ef4444)", "linear-gradient(160deg,#0f172a,#334155)", "linear-gradient(160deg,#db2777,#f472b6)", "linear-gradient(160deg,#0891b2,#22d3ee)", "linear-gradient(160deg,#65a30d,#facc15)"];
+  const seenStories = () => { try { return new Set(JSON.parse(localStorage.getItem("hos_seen") || "[]")); } catch (e) { return new Set(); } };
+  const markSeen = (ids) => { try { const st = seenStories(); ids.forEach((i) => st.add(i)); localStorage.setItem("hos_seen", JSON.stringify([...st].slice(-300))); } catch (e) {} };
+  // Thème : auto / clair / sombre (choix mémorisé sur le téléphone)
+  const getTheme = () => { try { return localStorage.getItem("hos_theme") || "auto"; } catch (e) { return "auto"; } };
+  function applyTheme(t) {
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem("hos_theme", t); } catch (e) {}
+    const dark = t === "dark" || (t === "auto" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+    const m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.content = dark ? "#242526" : "#1877f2";
+  }
+  applyTheme(getTheme());
+  // Photos : réduites sur le téléphone avant l'envoi (plus rapide, moins de données)
+  const AU = () => (S.hasMedia ? ",avatar_url" : "");
+  const IU = () => (S.hasMedia ? ",image_url" : "");
+  function compress(file, max = 1000) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error("Photo illisible"))), "image/jpeg", 0.82);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Photo illisible")); };
+      img.src = url;
+    });
+  }
+  async function uploadPhoto(file) {
+    const blob = await compress(file);
+    const path = `${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+    const { error } = await db.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
+    if (error) throw error;
+    return db.storage.from("media").getPublicUrl(path).data.publicUrl;
+  }
+  function pickPhoto() {
+    return new Promise((resolve) => {
+      const i = document.createElement("input");
+      i.type = "file"; i.accept = "image/*";
+      i.onchange = () => resolve(i.files[0] || null);
+      i.click();
+    });
+  }
+  const avatar = (name, size = 40, url) => {
+    if (url) return `<img class="av" src="${esc(url)}" alt="" loading="lazy" style="width:${size}px;height:${size}px;object-fit:cover">`;
     const n = String(name || "?").trim() || "?";
     let h = 0; for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     return `<span class="av" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.45)}px;background:${COLORS[h % COLORS.length]}">${esc(n[0].toUpperCase())}</span>`;
@@ -91,7 +145,8 @@
     bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z"/><path d="M10 21h4"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     chat: '<path d="M4 5h16v11H9l-5 4z"/>',
-    back: '<path d="M15 5l-7 7 7 7"/>'
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    cam: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'
   };
   const icon = (n, s = 24) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
   const curGroup = () => S.groups.find((g) => g.id === S.gid) || null;
@@ -151,6 +206,8 @@
       if (!prof) await new Promise((r) => setTimeout(r, 500));
     }
     S.profile = prof || { id: user.id, username: user.user_metadata?.username || "Moi" };
+    const mt = await db.from("profiles").select("avatar_url").limit(1);
+    S.hasMedia = !mt.error;
     await loadGroups();
     await loadStats();
     shell();
@@ -184,13 +241,13 @@
   function shell() {
     root.innerHTML = `
       <div class="sticky">
-        <header class="top"><strong class="brand">HOS</strong><span class="pill" id="topPts"></span><button class="round" id="chatBtn" aria-label="Discussion">${icon("chat", 22)}</button></header>
+        <header class="top"><strong class="brand">HOS</strong><span class="pill" id="topPts"></span><button class="round" id="chatBtn" aria-label="Messages">${icon("chat", 22)}<i class="badge hb" id="b-msgs" hidden></i></button></header>
         <nav class="tabs">${TABS.map(([id, ic, lb]) => `<button data-tab="${id}" aria-label="${lb}">${icon(ic)}<i class="badge" id="b-${id}" hidden></i><small>${lb}</small></button>`).join("")}</nav>
       </div>
       <main id="view"></main>`;
     root.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => go(b.dataset.tab)));
-    $("#chatBtn").onclick = () => { if (S.tab !== "chat") S.prev = S.tab; go("chat"); };
-    go(S.tab === "chat" ? "home" : S.tab);
+    $("#chatBtn").onclick = () => { if (!["chat", "msgs", "dm"].includes(S.tab)) S.prev = S.tab; go("msgs"); };
+    go(["chat", "msgs", "dm"].includes(S.tab) ? "home" : S.tab);
     refreshBadges();
     clearInterval(S.poll);
     S.poll = setInterval(refreshBadges, 60000);
@@ -213,6 +270,9 @@
     if (S.gid) { const duels = await fetchDuels(); S.duelsTodo = duels.filter((d) => d.status === "open" && !d.i_played).length; } else S.duelsTodo = 0;
     setBadge("notifs", S.tab === "notifs" ? 0 : S.unread);
     setBadge("learn", S.duelsTodo);
+    const dm = await db.from("dms").select("id", { count: "exact", head: true }).eq("read", false).eq("recipient", S.user.id);
+    S.unreadDm = dm.error ? 0 : dm.count || 0;
+    setBadge("msgs", ["msgs", "dm"].includes(S.tab) ? 0 : S.unreadDm);
   }
 
   function go(tab) {
@@ -220,9 +280,9 @@
     S.tab = tab;
     root.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     const v = $("#view");
-    v.className = tab === "home" || tab === "chat" ? "" : "pad";
+    v.className = ["home", "chat", "profile", "msgs", "dm"].includes(tab) ? "" : "pad";
     updTop();
-    ({ home: feedView, learn: learnView, friends: friendsView, notifs: notifsView, menu: menuView, chat: chatView }[tab])();
+    ({ home: feedView, learn: learnView, friends: friendsView, notifs: notifsView, menu: menuView, chat: chatView, profile: profileView, msgs: msgsView, dm: dmView }[tab])();
     window.scrollTo(0, 0);
   }
 
@@ -246,16 +306,17 @@
     const g = curGroup();
     const w = dailyWord();
     v.innerHTML = `
-      <div class="stories">
-        <button class="story daily" data-story="daily"><b>🎯</b><span>Défi du jour</span><small>${S.stats.dailyDone ? "Terminé ✅" : "Points x2"}</small></button>
-        <button class="story word" data-story="word"><b>📖</b><span>Mot du jour</span><small>${esc(w[0])}</small></button>
-        <button class="story" data-story="duel"><b>⚔️</b><span>Duels</span><small>${S.duelsTodo ? S.duelsTodo + " à jouer" : "Défier"}</small></button>
-        <button class="story" data-story="rank"><b>🏆</b><span>Classement</span><small>${S.stats.points} pts</small></button>
+      <div class="stories" id="storiesRow"></div>
+      <div class="chips">
+        <button class="chip" data-story="daily">🎯 Défi du jour <small>${S.stats.dailyDone ? "✅" : "x2"}</small></button>
+        <button class="chip" data-story="word">📖 Mot du jour</button>
+        <button class="chip" data-story="duel">⚔️ Duels ${S.duelsTodo ? `<small class="dot">${S.duelsTodo}</small>` : ""}</button>
+        <button class="chip" data-story="rank">🏆 Classement</button>
       </div>
       ${g ? `
       <section class="composer">
-        ${avatar(S.profile.username, 40)}
-        <form id="postForm"><textarea name="c" rows="2" maxlength="500" required placeholder="Quoi de neuf, ${esc(S.profile.username)} ? Écris en anglais 🇬🇧"></textarea><button class="btn small">Publier</button></form>
+        ${avatar(S.profile.username, 40, S.profile.avatar_url)}
+        <form id="postForm"><textarea name="c" rows="2" maxlength="500" placeholder="Quoi de neuf, ${esc(S.profile.username)} ? Écris en anglais 🇬🇧"></textarea><div class="prow"><button type="button" class="photobtn" id="pPhoto">${icon("cam", 20)} Photo</button><button class="btn small">Publier</button></div><div id="pPrev"></div></form>
       </section>
       <div id="feed"><p class="muted center">Chargement…</p></div>` : `
       <section class="card flat"><h3>👥 Rejoins un groupe</h3><p>Le fil d'actualité s'affiche quand tu fais partie d'un groupe d'amis.</p><button class="btn" id="toFriends">Créer ou rejoindre un groupe</button></section>`}`;
@@ -268,8 +329,17 @@
         sheet(`<small class="muted">MOT DU JOUR</small><h2>${esc(w[0])}</h2><p>${esc(w[1])}</p><p class="muted">“${esc(w[2])}”</p>`);
       } else if (k === "duel") { S.sub = "duel"; go("learn"); } else go("friends");
     }));
-    if (!g) { $("#toFriends").onclick = () => go("friends"); return; }
+    if (!g) { $("#storiesRow").remove(); $("#toFriends").onclick = () => go("friends"); return; }
+    loadStories();
     $("#postForm").onsubmit = publishPost;
+    $("#pPhoto").onclick = async () => {
+      if (!S.hasMedia) return sheet(`<p class="ko">Les photos ne sont pas encore activées.</p><p class="muted">Le fichier <code>media.sql</code> doit être lancé dans Supabase.</p>`);
+      const f = await pickPhoto();
+      if (!f) return;
+      S.postPhoto = f;
+      $("#pPrev").innerHTML = `<div class="prev"><img src="${URL.createObjectURL(f)}" alt=""><button type="button" class="link" id="pRm">✕ Retirer</button></div>`;
+      $("#pRm").onclick = () => { S.postPhoto = null; $("#pPrev").innerHTML = ""; };
+    };
     $("#feed").onclick = feedClick;
     $("#feed").onsubmit = commentSubmit;
     loadFeed();
@@ -278,7 +348,7 @@
   async function loadFeed() {
     const box = $("#feed"), gid = S.gid;
     const { data, error } = await db.from("posts")
-      .select("id,user_id,content,created_at,author:profiles!user_id(username),post_likes(user_id),comments(id,user_id,content,created_at,author:profiles!user_id(username))")
+      .select(`id,user_id,content,created_at${IU()},author:profiles!user_id(username${AU()}),post_likes(user_id),comments(id,user_id,content,created_at,author:profiles!user_id(username${AU()}))`)
       .eq("group_id", gid).order("created_at", { ascending: false }).limit(30);
     if (!box.isConnected || S.gid !== gid) return;
     if (error) { box.innerHTML = notReady(error.message); return; }
@@ -302,9 +372,9 @@
     const open = S.openC.has(p.id);
     return `
       <article class="post" data-id="${p.id}">
-        <div class="phead">${avatar(name, 40)}<div><b>${esc(name)}</b><small>${ago(p.created_at)}</small></div>
+        <div class="phead"><button class="who" data-act="profile">${avatar(name, 40, p.author?.avatar_url)}</button><div><b class="whoname" data-act="profile">${esc(name)}</b><small>${ago(p.created_at)}</small></div>
           ${p.user_id === me ? `<button class="link del" data-act="del" aria-label="Supprimer">✕</button>` : ""}</div>
-        <p class="ptext">${esc(p.content)}</p>
+        ${p.content ? `<p class="ptext">${esc(p.content)}</p>` : ""}${p.image_url ? `<img class="pimg" src="${esc(p.image_url)}" alt="" loading="lazy">` : ""}
         ${likes.length || cs.length ? `<div class="pcount"><span>${likes.length ? "👍 " + likes.length : ""}</span><button class="link" data-act="toggle">${cs.length} commentaire${cs.length > 1 ? "s" : ""}</button></div>` : ""}
         <div class="pacts">
           <button data-act="like" class="${liked ? "on" : ""}">👍 J'aime</button>
@@ -312,7 +382,7 @@
           ${p.user_id !== me ? `<button data-act="duel">⚔️ Défier</button>` : ""}
         </div>
         ${open ? `<div class="pcomments">
-          ${cs.map((c) => `<div class="cm">${avatar(c.author?.username, 28)}<div class="bub"><b>${esc(c.author?.username || "Ami")}</b> <small>${ago(c.created_at)}</small><br>${esc(c.content)}</div></div>`).join("")}
+          ${cs.map((c) => `<div class="cm">${avatar(c.author?.username, 28, c.author?.avatar_url)}<div class="bub"><b>${esc(c.author?.username || "Ami")}</b> <small>${ago(c.created_at)}</small><br>${esc(c.content)}</div></div>`).join("")}
           <form class="cform"><input name="c" maxlength="300" required autocomplete="off" placeholder="Écris un commentaire…"><button class="btn small">OK</button></form>
         </div>` : ""}
       </article>`;
@@ -328,14 +398,18 @@
   async function publishPost(e) {
     e.preventDefault();
     const f = e.target, content = f.c.value.trim();
-    if (!content) return;
-    const btn = f.querySelector("button");
+    if (!content && !S.postPhoto) return toast("Écris quelque chose ou ajoute une photo.");
+    const btn = f.querySelector(".btn");
     btn.disabled = true;
-    const { data, error } = await db.from("posts").insert({ group_id: S.gid, content }).select("id,user_id,content,created_at").single();
+    let image_url = null;
+    try { if (S.postPhoto) image_url = await uploadPhoto(S.postPhoto); }
+    catch (err) { btn.disabled = false; return toast("Photo non envoyée : " + err.message); }
+    const row = { group_id: S.gid, content }; if (image_url) row.image_url = image_url;
+    const { data, error } = await db.from("posts").insert(row).select("id,user_id,content,created_at" + IU()).single();
     btn.disabled = false;
     if (error) return toast("Publication impossible : " + error.message);
-    f.c.value = "";
-    S.posts.unshift({ ...data, author: { username: S.profile.username }, post_likes: [], comments: [] });
+    f.c.value = ""; S.postPhoto = null; $("#pPrev").innerHTML = "";
+    S.posts.unshift({ ...data, author: { username: S.profile.username, avatar_url: S.profile.avatar_url }, post_likes: [], comments: [] });
     renderFeed();
     toast("Publié ✔");
   }
@@ -361,6 +435,8 @@
       S.openC.add(id); rerender(id, true);
     } else if (act === "toggle") {
       S.openC.has(id) ? S.openC.delete(id) : S.openC.add(id); rerender(id, S.openC.has(id));
+    } else if (act === "profile") {
+      openProfile(p.user_id);
     } else if (act === "duel") {
       S.duelFriend = p.user_id; S.sub = "duel"; go("learn");
     } else if (act === "del") {
@@ -387,12 +463,216 @@
     rerender(id, true);
   }
 
+  // ---------- Stories (24 h) ----------
+  async function loadStories() {
+    const gid = S.gid;
+    const { data, error } = await db.from("stories")
+      .select(`id,user_id,content,bg,created_at${IU()},author:profiles!user_id(username${AU()})`)
+      .eq("group_id", gid).order("created_at", { ascending: true }).limit(100);
+    if (S.gid !== gid) return;
+    S.storiesOk = !error;
+    S.stories = error ? [] : (data || []).filter((x) => Date.now() - new Date(x.created_at).getTime() < 86400000);
+    renderStories();
+  }
+  function storyGroups() {
+    const m = new Map();
+    S.stories.forEach((x) => { if (!m.has(x.user_id)) m.set(x.user_id, []); m.get(x.user_id).push(x); });
+    const arr = [...m.entries()].map(([uid, list]) => ({ uid, list, name: list[0].author?.username || "Ami", avatar: list[0].author?.avatar_url }));
+    arr.sort((a, b) => (a.uid === S.user.id ? -1 : b.uid === S.user.id ? 1 : new Date(b.list.at(-1).created_at) - new Date(a.list.at(-1).created_at)));
+    return arr;
+  }
+  function renderStories() {
+    const row = $("#storiesRow");
+    if (!row) return;
+    const seen = seenStories();
+    const groups = storyGroups();
+    row.innerHTML = `
+      <button class="scard create" data-s="new"><div class="top">${avatar(S.profile.username, 64, S.profile.avatar_url)}</div><span class="plus">+</span><b>Créer une story</b></button>` +
+      groups.map((g) => {
+        const last = g.list.at(-1);
+        const allSeen = g.list.every((x) => seen.has(x.id));
+        return `<button class="scard ${allSeen ? "seen" : ""}" data-s="${g.uid}" style="background:${last.image_url ? `#000 center/cover url(${esc(last.image_url)})` : STORY_BG[last.bg] || STORY_BG[0]}">
+          <span class="ring">${avatar(g.name, 36, g.avatar)}</span><em>${esc((last.content || "📷").slice(0, 40))}</em><b>${g.uid === S.user.id ? "Ta story" : esc(g.name)}</b></button>`;
+      }).join("");
+    row.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => (b.dataset.s === "new" ? newStory() : openStory(b.dataset.s))));
+  }
+
+  function newStory() {
+    if (!S.storiesOk) return sheet(`<p class="ko">Les stories ne sont pas encore activées.</p><p class="muted">Lance le fichier <code>stories.sql</code> dans Supabase.</p>`);
+    let bg = 0;
+    const el = document.createElement("div");
+    el.className = "sheetbg";
+    el.innerHTML = `<div class="sheet"><h3>Créer une story</h3>
+      <div class="spreview" id="sp" style="background:${STORY_BG[0]}"><textarea id="st" maxlength="200" placeholder="Écris une phrase en anglais…"></textarea></div>
+      <button type="button" class="photobtn wide" id="stPhoto">${icon("cam", 20)} Ajouter une photo</button>
+      <div class="bgs">${STORY_BG.map((g, i) => `<button type="button" class="bgdot ${i === 0 ? "on" : ""}" data-i="${i}" style="background:${g}" aria-label="Couleur ${i + 1}"></button>`).join("")}</div>
+      <button class="btn" id="stGo">Partager (visible 24 h)</button><button class="btn ghost" id="stX">Annuler</button></div>`;
+    document.body.appendChild(el);
+    el.onclick = (e) => { if (e.target === el) el.remove(); };
+    $("#stX", el).onclick = () => el.remove();
+    el.querySelectorAll(".bgdot").forEach((b) => (b.onclick = () => {
+      bg = +b.dataset.i;
+      el.querySelectorAll(".bgdot").forEach((x) => x.classList.toggle("on", x === b));
+      if (!photo) $("#sp", el).style.background = STORY_BG[bg];
+    }));
+    let photo = null;
+    $("#stPhoto", el).onclick = async () => {
+      if (!S.hasMedia) return toast("Photos pas encore activées (media.sql).");
+      const f = await pickPhoto();
+      if (!f) return;
+      photo = f;
+      const sp = $("#sp", el);
+      sp.style.background = `#000 center/cover url(${URL.createObjectURL(f)})`;
+      $("#stPhoto", el).textContent = "✔ Photo choisie (touche pour changer)";
+    };
+    $("#stGo", el).onclick = async (e) => {
+      const content = $("#st", el).value.trim();
+      if (!content && !photo) return toast("Écris quelque chose ou ajoute une photo ✍️");
+      e.target.disabled = true;
+      const row = { group_id: S.gid, content, bg };
+      if (photo) {
+        try { row.image_url = await uploadPhoto(photo); }
+        catch (err) { e.target.disabled = false; return toast("Photo non envoyée : " + err.message); }
+      }
+      const { error } = await db.from("stories").insert(row);
+      if (error) { e.target.disabled = false; return toast("Story non publiée : " + error.message); }
+      el.remove(); toast("Story publiée ✔");
+      loadStories();
+    };
+    setTimeout(() => $("#st", el).focus(), 50);
+  }
+
+  function openStory(uid) {
+    const groups = storyGroups();
+    let gi = groups.findIndex((g) => g.uid === uid);
+    if (gi < 0) return;
+    let si = 0, timer = null;
+    const seen = seenStories();
+    const first = groups[gi].list.findIndex((x) => !seen.has(x.id));
+    si = first > 0 ? first : 0;
+    const ov = document.createElement("div");
+    ov.className = "viewer";
+    document.body.appendChild(ov);
+    const close = () => { clearTimeout(timer); ov.remove(); renderStories(); };
+    function show() {
+      clearTimeout(timer);
+      const g = groups[gi];
+      const st = g.list[si];
+      markSeen([st.id]);
+      ov.style.background = st.image_url ? "#000" : STORY_BG[st.bg] || STORY_BG[0];
+      ov.innerHTML = `
+        <div class="vbars">${g.list.map((_, i) => `<i class="${i < si ? "done" : i === si ? "run" : ""}"></i>`).join("")}</div>
+        <div class="vhead">${avatar(g.name, 38, g.avatar)}<div><b>${esc(g.uid === S.user.id ? "Ta story" : g.name)}</b><small>${ago(st.created_at)}</small></div>
+          ${g.uid === S.user.id ? `<button class="vbtn" id="vDel" aria-label="Supprimer">🗑</button>` : ""}<button class="vbtn" id="vX" aria-label="Fermer">✕</button></div>
+        ${st.image_url ? `<img class="vimg" src="${esc(st.image_url)}" alt="">` : ""}${st.content ? `<div class="vtext ${st.image_url ? "cap" : ""}">${esc(st.content)}</div>` : ""}
+        <button class="vnav l" id="vPrev" aria-label="Précédent"></button><button class="vnav r" id="vNext" aria-label="Suivant"></button>`;
+      $("#vX", ov).onclick = close;
+      $("#vPrev", ov).onclick = prev;
+      $("#vNext", ov).onclick = next;
+      const del = $("#vDel", ov);
+      if (del) del.onclick = async () => {
+        if (!confirm("Supprimer cette story ?")) return;
+        const r = await db.from("stories").delete().eq("id", st.id);
+        if (r.error) return toast("Suppression impossible.");
+        S.stories = S.stories.filter((x) => x.id !== st.id);
+        close();
+      };
+      timer = setTimeout(next, 5000);
+    }
+    function next() {
+      if (si + 1 < groups[gi].list.length) { si++; show(); }
+      else if (gi + 1 < groups.length) { gi++; si = 0; show(); }
+      else close();
+    }
+    function prev() {
+      if (si > 0) { si--; show(); }
+      else if (gi > 0) { gi--; si = 0; show(); }
+      else show();
+    }
+    show();
+  }
+
+  // ---------- Profil (public dans le groupe) ----------
+  function openProfile(uid) {
+    if (S.tab !== "profile") S.prev = S.tab;
+    S.profileId = uid;
+    go("profile");
+  }
+  async function profileView() {
+    const v = $("#view");
+    const uid = S.profileId || S.user.id;
+    const mine = uid === S.user.id;
+    v.innerHTML = `<div class="chathead"><button class="round dark" id="pBack" aria-label="Retour">${icon("back", 22)}</button><b>Profil</b></div><p class="muted center">Chargement…</p>`;
+    $("#pBack").onclick = () => go(S.prev && S.prev !== "profile" ? S.prev : "home");
+    let pr = await db.from("profiles").select("id,username,bio" + AU()).eq("id", uid).maybeSingle();
+    if (pr.error) pr = await db.from("profiles").select("id,username").eq("id", uid).maybeSingle();
+    const prof = pr.data || { id: uid, username: mine ? S.profile.username : "Ami" };
+    let pts = mine ? S.stats.points : null;
+    if (S.gid) {
+      const rows = await fetchLeaderboard();
+      const r = rows.find((x) => x.user_id === uid);
+      if (r) pts = r.total_points;
+    }
+    if (S.tab !== "profile") return;
+    const hasStory = S.stories.some((x) => x.user_id === uid);
+    v.innerHTML = `
+      <div class="chathead"><button class="round dark" id="pBack" aria-label="Retour">${icon("back", 22)}</button><b>${esc(prof.username)}</b></div>
+      <section class="pcard">
+        <div class="cover"></div>
+        <div class="pav ${hasStory ? "hasstory" : ""}">${avatar(prof.username, 96, prof.avatar_url)}</div>
+        <h2>${esc(prof.username)}</h2>
+        <p class="bio" id="bioTxt">${prof.bio ? esc(prof.bio) : `<span class="muted">${mine ? "Ajoute une bio pour te présenter 🙂" : "Pas encore de bio."}</span>`}</p>
+        <div class="stats"><div class="stat"><b>${pts ?? "–"}</b><span>points</span></div><div class="stat"><b id="pPosts">…</b><span>publications</span></div></div>
+        ${mine ? `<button class="btn ghost" id="editPhoto">📷 Changer ma photo</button><button class="btn ghost" id="editBio">✏️ Modifier ma bio</button>` : `<button class="btn" id="pMsg">💬 Envoyer un message</button><button class="btn ghost" id="pDuel">⚔️ Défier ${esc(prof.username)}</button>`}
+        <div id="bioBox"></div>
+      </section>
+      <h3 class="sect pad2">Publications</h3>
+      <div id="feed"><p class="muted center">Chargement…</p></div>`;
+    $("#pBack").onclick = () => go(S.prev && S.prev !== "profile" ? S.prev : "home");
+    if (mine) $("#editPhoto").onclick = async () => {
+      if (!S.hasMedia) return sheet(`<p class="ko">Les photos ne sont pas encore activées.</p><p class="muted">Lance <code>media.sql</code> dans Supabase.</p>`);
+      const f = await pickPhoto();
+      if (!f) return;
+      try {
+        const url = await uploadPhoto(f);
+        const r = await db.from("profiles").update({ avatar_url: url }).eq("id", S.user.id);
+        if (r.error) throw r.error;
+        S.profile.avatar_url = url; toast("Photo mise à jour ✔"); profileView();
+      } catch (err) { toast("Photo non enregistrée : " + err.message); }
+    };
+    if (mine) $("#editBio").onclick = () => {
+      $("#bioBox").innerHTML = `<form id="bioForm"><textarea name="b" rows="3" maxlength="150" placeholder="Ex : J'apprends l'anglais pour voyager ✈️">${esc(prof.bio || "")}</textarea><button class="btn">Enregistrer</button></form>`;
+      $("#bioForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const bio = e.target.b.value.trim();
+        const r = await db.from("profiles").update({ bio: bio || null }).eq("id", S.user.id);
+        if (r.error) return toast("Bio non enregistrée (stories.sql lancé ?)");
+        S.profile.bio = bio; toast("Bio enregistrée ✔"); profileView();
+      };
+    };
+    else { $("#pDuel").onclick = () => { S.duelFriend = uid; S.sub = "duel"; go("learn"); }; $("#pMsg").onclick = () => { S.dmWith = uid; S.prev = "profile"; go("dm"); }; }
+    const box = $("#feed");
+    box.onclick = feedClick;
+    box.onsubmit = commentSubmit;
+    if (!S.gid) { box.innerHTML = ""; return; }
+    const { data, error } = await db.from("posts")
+      .select(`id,user_id,content,created_at${IU()},author:profiles!user_id(username${AU()}),post_likes(user_id),comments(id,user_id,content,created_at,author:profiles!user_id(username${AU()}))`)
+      .eq("group_id", S.gid).eq("user_id", uid).order("created_at", { ascending: false }).limit(30);
+    if (!box.isConnected) return;
+    if (error) { box.innerHTML = notReady(error.message); return; }
+    S.posts = data || [];
+    $("#pPosts").textContent = S.posts.length;
+    renderFeed();
+    if (!S.posts.length) box.innerHTML = `<p class="muted center empty">Aucune publication pour l'instant.</p>`;
+  }
+
+
   // ---------- Notifications ----------
   async function notifsView() {
     const v = $("#view");
     v.innerHTML = `<h2>Notifications</h2><p class="muted center">Chargement…</p>`;
     const { data, error } = await db.from("notifications")
-      .select("id,type,read,created_at,post_id,actor:profiles!actor_id(username),post:posts(content)")
+      .select(`id,type,read,created_at,post_id,actor:profiles!actor_id(username${AU()}),post:posts(content)`)
       .order("created_at", { ascending: false }).limit(40);
     if (S.tab !== "notifs") return;
     if (error) { v.innerHTML = `<h2>Notifications</h2>` + notReady(error.message); return; }
@@ -405,7 +685,7 @@
       return `${who} t'a défié en duel ⚔️`;
     };
     v.innerHTML = `<h2>Notifications</h2>` + (rows.length
-      ? `<div class="notifs">${rows.map((n) => `<button class="notif ${n.read ? "" : "unread"}" data-t="${n.type}">${avatar(n.actor?.username, 44)}<span>${txt(n)}<br><small>${ago(n.created_at)}</small></span></button>`).join("")}</div>`
+      ? `<div class="notifs">${rows.map((n) => `<button class="notif ${n.read ? "" : "unread"}" data-t="${n.type}">${avatar(n.actor?.username, 44, n.actor?.avatar_url)}<span>${txt(n)}<br><small>${ago(n.created_at)}</small></span></button>`).join("")}</div>`
       : `<p class="muted center">Rien pour l'instant. Publie quelque chose pour animer le groupe ! 🎉</p>`);
     v.querySelectorAll(".notif").forEach((b) => (b.onclick = () => { if (b.dataset.t === "duel") { S.sub = "duel"; go("learn"); } else go("home"); }));
     if (rows.some((n) => !n.read)) {
@@ -548,9 +828,10 @@
       if (!box || S.tab !== "friends") return;
       const medals = ["🥇", "🥈", "🥉"];
       box.innerHTML = rows.length ? `<ol class="rank">` + rows.map((r, i) => `
-        <li class="${r.user_id === S.user.id ? "me" : ""}"><span>${medals[i] || i + 1}</span><b>${esc(r.username)}</b>
+        <li class="${r.user_id === S.user.id ? "me" : ""}"><span>${medals[i] || i + 1}</span><b class="link2" data-prof="${r.user_id}">${esc(r.username)}</b>
         <small>${r.week_points} cette semaine</small><em>${r.total_points} pts</em>
         ${r.user_id !== S.user.id ? `<button class="btn small" data-duel="${r.user_id}">⚔️</button>` : ""}</li>`).join("") + `</ol>` : `<p class="muted">Aucun score pour l'instant.</p>`;
+      box.querySelectorAll("[data-prof]").forEach((b) => (b.onclick = () => openProfile(b.dataset.prof)));
       box.querySelectorAll("[data-duel]").forEach((b) => (b.onclick = () => { S.duelFriend = b.dataset.duel; S.sub = "duel"; go("learn"); }));
     });
   }
@@ -579,31 +860,128 @@
     $("#view").innerHTML = `
       <section class="card flat profile">
         <div class="cover"></div>
-        <div class="pav">${avatar(S.profile.username, 84)}</div>
+        <div class="pav">${avatar(S.profile.username, 84, S.profile.avatar_url)}</div>
         <h2>${esc(S.profile.username)}</h2><p class="muted">${esc(S.user.email || "")}</p>
         <div class="stats"><div class="stat"><b>${S.stats.points}</b><span>points</span></div><div class="stat"><b>${S.stats.streak} 🔥</b><span>série</span></div></div>
         ${g ? `<p class="muted">Groupe : <b>${esc(g.name)}</b></p>` : ""}
       </section>
+      <button class="btn" id="myProfile">👤 Voir et modifier mon profil</button>
+      <section class="card flat"><h3>🌓 Apparence</h3>
+        <div class="seg" id="themeSeg">${[["auto", "Auto"], ["light", "☀️ Clair"], ["dark", "🌙 Sombre"]].map(([k, l]) => `<button data-th="${k}" class="${getTheme() === k ? "active" : ""}">${l}</button>`).join("")}</div></section>
       ${S.groups.length > 1 ? `<section class="card flat"><h3>Mes groupes</h3>${S.groups.map((x) => `<button class="menurow" data-g="${x.id}">👥 ${esc(x.name)} ${x.id === S.gid ? "✔" : ""}</button>`).join("")}</section>` : ""}
       <section class="card flat"><h3>📲 Installer l'application</h3>
         <p class="muted">Android (Chrome) : menu ⋮ → « Installer l'application ».<br>iPhone (Safari) : Partager → « Sur l'écran d'accueil ».</p></section>
       <button class="btn danger" id="logout">Se déconnecter</button>`;
     root.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => { S.gid = b.dataset.g; try { localStorage.setItem("hos_gid", S.gid); } catch (x) {} toast("Groupe changé"); go("home"); }));
+    $("#myProfile").onclick = () => openProfile(S.user.id);
+    root.querySelectorAll("[data-th]").forEach((b) => (b.onclick = () => { applyTheme(b.dataset.th); root.querySelectorAll("[data-th]").forEach((x) => x.classList.toggle("active", x === b)); }));
     $("#logout").onclick = async () => { await db.auth.signOut(); };
   }
 
-  // ---------- Discussion (temps réel) ----------
+  // ---------- Messagerie privée ----------
+  const UUID = /^[0-9a-f-]{36}$/i;
+  async function msgsView() {
+    const v = $("#view");
+    v.innerHTML = `<div class="chathead"><button class="round dark" id="mBack" aria-label="Retour">${icon("back", 22)}</button><b>Messages</b></div><div class="pad" id="mBody"><p class="muted center">Chargement…</p></div>`;
+    $("#mBack").onclick = () => go(S.prev && !["msgs", "dm", "chat"].includes(S.prev) ? S.prev : "home");
+    const [mem, dms] = await Promise.all([
+      S.gid ? db.from("group_members").select(`user_id,profiles(username${AU()})`).eq("group_id", S.gid) : Promise.resolve({ data: [] }),
+      db.from("dms").select("id,sender,recipient,content,read,created_at").order("created_at", { ascending: false }).limit(300)
+    ]);
+    if (S.tab !== "msgs") return;
+    const body = $("#mBody");
+    if (dms.error) { body.innerHTML = notReady(dms.error.message).replace("social.sql", "media.sql"); return; }
+    const people = {};
+    (mem.data || []).forEach((m) => (people[m.user_id] = { name: m.profiles?.username || "Ami", av: m.profiles?.avatar_url }));
+    const me = S.user.id;
+    const convo = new Map();
+    (dms.data || []).forEach((m) => {
+      const other = m.sender === me ? m.recipient : m.sender;
+      if (!convo.has(other)) convo.set(other, { last: m, unread: 0 });
+      if (m.recipient === me && !m.read) convo.get(other).unread++;
+    });
+    const missing = [...convo.keys()].filter((id) => !people[id]);
+    if (missing.length) {
+      const r = await db.from("profiles").select("id,username" + AU()).in("id", missing);
+      (r.data || []).forEach((p) => (people[p.id] = { name: p.username, av: p.avatar_url }));
+    }
+    if (S.tab !== "msgs") return;
+    const friends = Object.entries(people).filter(([id]) => id !== me);
+    body.innerHTML = `
+      ${friends.length ? `<div class="mstrip">${friends.map(([id, p]) => `<button data-dm="${id}">${avatar(p.name, 56, p.av)}<small>${esc(p.name)}</small></button>`).join("")}</div>` : ""}
+      ${S.gid ? `<button class="mrow" id="grpChat"><span class="av" style="width:52px;height:52px;background:#1877f2;font-size:1.4rem">👥</span><span><b>${esc(curGroup().name)}</b><br><small class="muted">Discussion de groupe</small></span></button>` : ""}
+      ${[...convo.entries()].map(([id, c]) => {
+        const p = people[id] || { name: "Ami" };
+        return `<button class="mrow ${c.unread ? "unread" : ""}" data-dm="${id}">${avatar(p.name, 52, p.av)}<span><b>${esc(p.name)}</b><br><small class="muted">${c.last.sender === me ? "Vous : " : ""}${esc(c.last.content.slice(0, 40))} · ${ago(c.last.created_at)}</small></span>${c.unread ? `<i class="dot">${c.unread}</i>` : ""}</button>`;
+      }).join("")}
+      ${!convo.size ? `<p class="muted center">Aucune conversation privée. Touche un ami ci-dessus pour lui écrire. 👆</p>` : ""}`;
+    body.querySelectorAll("[data-dm]").forEach((b) => (b.onclick = () => { S.dmWith = b.dataset.dm; go("dm"); }));
+    const g = $("#grpChat"); if (g) g.onclick = () => go("chat");
+  }
+
+  async function dmView() {
+    const v = $("#view"), me = S.user.id, other = S.dmWith;
+    if (!other || !UUID.test(other)) return go("msgs");
+    let name = "Ami", av = null;
+    const pr = await db.from("profiles").select("id,username" + AU()).eq("id", other).maybeSingle();
+    if (pr.data) { name = pr.data.username; av = pr.data.avatar_url; }
+    if (S.tab !== "dm") return;
+    v.innerHTML = `<div class="chathead"><button class="round dark" id="dBack" aria-label="Retour">${icon("back", 22)}</button><button class="who" id="dWho">${avatar(name, 36, av)}</button><b>${esc(name)}</b></div>
+      <section class="chat"><div id="msgs" class="msgs"><p class="muted">Chargement…</p></div>
+      <form id="dmForm" class="inline"><input name="m" maxlength="1000" required autocomplete="off" placeholder="Écris un message…"><button class="btn">Envoyer</button></form></section>`;
+    $("#dBack").onclick = () => go(S.prev === "profile" ? "profile" : "msgs");
+    $("#dWho").onclick = () => openProfile(other);
+    const { data, error } = await db.from("dms").select("id,sender,recipient,content,created_at")
+      .or(`and(sender.eq.${me},recipient.eq.${other}),and(sender.eq.${other},recipient.eq.${me})`)
+      .order("created_at", { ascending: false }).limit(100);
+    const list = $("#msgs");
+    if (!list || S.tab !== "dm") return;
+    if (error) { list.innerHTML = `<p class="ko">Messages privés indisponibles.</p><p class="muted">${esc(error.message)}</p>`; return; }
+    const seen = new Set();
+    const line = (m) => {
+      if (seen.has(m.id)) return;
+      seen.add(m.id);
+      const e0 = list.querySelector(".empty"); if (e0) e0.remove();
+      const el = document.createElement("div");
+      el.className = "msg" + (m.sender === me ? " mine" : "");
+      el.innerHTML = `<p>${esc(m.content)}</p><small>${ago(m.created_at)}</small>`;
+      list.appendChild(el);
+      list.scrollTop = list.scrollHeight;
+    };
+    list.innerHTML = "";
+    if (!(data || []).length) list.innerHTML = `<p class="muted empty">Dis “Hello!” à ${esc(name)} 👋</p>`;
+    (data || []).slice().reverse().forEach(line);
+    const markRead = () => db.from("dms").update({ read: true }).eq("recipient", me).eq("sender", other).eq("read", false).then(() => { S.unreadDm = 0; });
+    markRead();
+    leaveChat();
+    S.channel = db.channel("dm-" + me)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "dms", filter: `recipient=eq.${me}` }, (p) => {
+        if (p.new.sender === other) { line(p.new); markRead(); }
+      })
+      .subscribe();
+    $("#dmForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const input = e.target.m, content = input.value.trim();
+      if (!content) return;
+      input.value = "";
+      const r = await db.from("dms").insert({ recipient: other, content }).select("id,sender,recipient,content,created_at").single();
+      if (r.error) { toast("Message non envoyé."); input.value = content; return; }
+      line(r.data);
+    };
+  }
+
+  // ---------- Discussion de groupe (temps réel) ----------
   function leaveChat() {
     if (S.channel) { db.removeChannel(S.channel); S.channel = null; }
   }
   async function chatView() {
     const box = $("#view");
     const gid = S.gid;
-    if (!gid) { box.innerHTML = `<div class="chathead"><button class="round dark" id="chatBack">${icon("back", 22)}</button><b>Discussion</b></div><div class="pad"><p class="muted center">Rejoins d'abord un groupe pour discuter.</p></div>`; $("#chatBack").onclick = () => go(S.prev); return; }
+    if (!gid) { box.innerHTML = `<div class="chathead"><button class="round dark" id="chatBack">${icon("back", 22)}</button><b>Discussion</b></div><div class="pad"><p class="muted center">Rejoins d'abord un groupe pour discuter.</p></div>`; $("#chatBack").onclick = () => go("msgs"); return; }
     box.innerHTML = `<div class="chathead"><button class="round dark" id="chatBack" aria-label="Retour">${icon("back", 22)}</button><b>💬 ${esc(curGroup().name)}</b></div>
       <section class="chat"><div id="msgs" class="msgs"><p class="muted">Chargement…</p></div>
       <form id="msgForm" class="inline"><input name="m" maxlength="500" required autocomplete="off" placeholder="Écrivez en anglais 😉"><button class="btn">Envoyer</button></form></section>`;
-    $("#chatBack").onclick = () => go(S.prev);
+    $("#chatBack").onclick = () => go("msgs");
     const names = {};
     const { data: members } = await db.from("group_members").select("user_id,profiles(username)").eq("group_id", gid);
     (members || []).forEach((m) => (names[m.user_id] = m.profiles?.username || "?"));
@@ -727,7 +1105,7 @@
   db.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT" || !session) {
       leaveChat(); clearInterval(S.poll);
-      S.booted = false; S.user = null; S.groups = []; S.gid = null; S.tab = "home"; S.sub = "quiz";
+      S.booted = false; S.user = null; S.groups = []; S.gid = null; S.tab = "home"; S.sub = "quiz"; S.stories = [];
       authView();
     } else if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
       // setTimeout évite de bloquer le client Supabase pendant l'événement
