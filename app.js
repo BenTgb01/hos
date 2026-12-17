@@ -113,13 +113,13 @@
     });
   }
   const isVideo = (u) => /\.(mp4|webm|mov)(\?.*)?$/i.test(u || "");
-  const MAX_VIDEO = 20 * 1024 * 1024;
+  const MAX_VIDEO = 50 * 1024 * 1024;
   const vPreview = (f, cls = "") => f.type.startsWith("video/")
     ? `<video ${cls ? `class="${cls}"` : ""} src="${URL.createObjectURL(f)}#t=0.1" muted playsinline preload="metadata"></video>`
     : `<img src="${URL.createObjectURL(f)}" alt="">`;
   async function uploadPhoto(file) {
     if (file.type.startsWith("video/")) {
-      if (file.size > MAX_VIDEO) throw new Error("vidéo trop lourde (max 20 Mo, environ 30 secondes)");
+      if (file.size > MAX_VIDEO) throw new Error("vidéo trop lourde (max 50 Mo, environ 1 à 2 minutes)");
       const ext = file.type.includes("webm") ? "webm" : file.type.includes("quicktime") ? "mov" : "mp4";
       const vpath = `${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
       const r = await db.storage.from("media").upload(vpath, file, { contentType: file.type });
@@ -353,7 +353,7 @@
       if (!S.hasMedia) return sheet(`<p class="ko">Les photos ne sont pas encore activées.</p><p class="muted">Le fichier <code>media.sql</code> doit être lancé dans Supabase.</p>`);
       const f = await pickPhoto(true);
       if (!f) return;
-      if (f.type.startsWith("video/") && f.size > MAX_VIDEO) return toast("Vidéo trop lourde (max 20 Mo, environ 30 secondes).");
+      if (f.type.startsWith("video/") && f.size > MAX_VIDEO) return toast("Vidéo trop lourde (max 50 Mo, environ 1 à 2 minutes).");
       S.postPhoto = f;
       $("#pPrev").innerHTML = `<div class="prev">${vPreview(f)}<button type="button" class="link" id="pRm">✕ Retirer</button></div>`;
       $("#pRm").onclick = () => { S.postPhoto = null; $("#pPrev").innerHTML = ""; };
@@ -539,7 +539,7 @@
       const f = await pickPhoto(true);
       if (!f) return;
       const vid = f.type.startsWith("video/");
-      if (vid && f.size > MAX_VIDEO) return toast("Vidéo trop lourde (max 20 Mo, environ 30 secondes).");
+      if (vid && f.size > MAX_VIDEO) return toast("Vidéo trop lourde (max 50 Mo, environ 1 à 2 minutes).");
       photo = f;
       const sp = $("#sp", el);
       sp.style.background = vid ? "#000" : `#000 center/cover url(${URL.createObjectURL(f)})`;
