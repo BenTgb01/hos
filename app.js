@@ -221,6 +221,16 @@
       prof = data;
       if (!prof) await new Promise((r) => setTimeout(r, 500));
     }
+    // Mode construction : les comptes invités sont effacés peu après leur départ
+    async function heartbeat() {
+      try {
+        const r = await db.rpc("ping");
+        if (r.data === false) { await db.auth.signOut(); toast("Application en préparation : ton compte temporaire a été effacé."); }
+      } catch (e) {}
+    }
+    heartbeat();
+    clearInterval(S.beat); S.beat = setInterval(() => { if (!document.hidden) heartbeat(); }, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && S.user) heartbeat(); });
     S.profile = prof || { id: user.id, username: user.user_metadata?.username || "Moi" };
     const mt = await db.from("profiles").select("avatar_url").limit(1);
     S.hasMedia = !mt.error;
@@ -1420,7 +1430,7 @@
   // ---------- Lancement ----------
   db.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT" || !session) {
-      leaveChat(); clearInterval(S.poll);
+      leaveChat(); clearInterval(S.poll); clearInterval(S.beat);
       S.booted = false; S.user = null; S.groups = []; S.gid = null; S.tab = "home"; S.sub = "class"; S.classLevel = null; S.stories = [];
       authView();
     } else if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {

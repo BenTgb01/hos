@@ -1,0 +1,5 @@
+-- HOS : mode construction. Les comptes autres que le professeur / admin (table staff) et la liste keep_users
+-- sont effaces (compte, e-mail et tout ce qu'ils ont fait) quand ils n'ont plus donne signe de vie
+-- depuis N minutes (reglages dans app_settings). Applique sur Supabase via le connecteur.
+-- Pour finir la phase de construction :  update app_settings set value = 'off' where key = 'guest_mode';
+-- Pour garder un ami :  insert into keep_users (user_id) values ('<id>');
