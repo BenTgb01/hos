@@ -234,3 +234,7 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 6px; }
 label textarea { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); }
 
 #netbar{position:fixed;left:0;right:0;bottom:0;z-index:90;background:#b3261e;color:#fff;text-align:center;padding:8px;font-size:14px;font-weight:600}
+
+.prev video{width:100%;max-height:220px;object-fit:cover;border-radius:12px;display:block;margin-top:6px;background:#000}
+video.pimg{background:#000;object-fit:contain}
+video.vimg{background:#000}

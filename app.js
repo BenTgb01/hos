@@ -112,17 +112,30 @@
       img.src = url;
     });
   }
+  const isVideo = (u) => /\.(mp4|webm|mov)(\?.*)?$/i.test(u || "");
+  const MAX_VIDEO = 20 * 1024 * 1024;
+  const vPreview = (f, cls = "") => f.type.startsWith("video/")
+    ? `<video ${cls ? `class="${cls}"` : ""} src="${URL.createObjectURL(f)}#t=0.1" muted playsinline preload="metadata"></video>`
+    : `<img src="${URL.createObjectURL(f)}" alt="">`;
   async function uploadPhoto(file) {
+    if (file.type.startsWith("video/")) {
+      if (file.size > MAX_VIDEO) throw new Error("vidéo trop lourde (max 20 Mo, environ 30 secondes)");
+      const ext = file.type.includes("webm") ? "webm" : file.type.includes("quicktime") ? "mov" : "mp4";
+      const vpath = `${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const r = await db.storage.from("media").upload(vpath, file, { contentType: file.type });
+      if (r.error) throw r.error;
+      return db.storage.from("media").getPublicUrl(vpath).data.publicUrl;
+    }
     const blob = await compress(file);
     const path = `${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
     const { error } = await db.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
     if (error) throw error;
     return db.storage.from("media").getPublicUrl(path).data.publicUrl;
   }
-  function pickPhoto() {
+  function pickPhoto(withVideo = false) {
     return new Promise((resolve) => {
       const i = document.createElement("input");
-      i.type = "file"; i.accept = "image/*";
+      i.type = "file"; i.accept = withVideo ? "image/*,video/*" : "image/*";
       i.onchange = () => resolve(i.files[0] || null);
       i.click();
     });
@@ -338,10 +351,11 @@
     $("#postForm").onsubmit = publishPost;
     $("#pPhoto").onclick = async () => {
       if (!S.hasMedia) return sheet(`<p class="ko">Les photos ne sont pas encore activées.</p><p class="muted">Le fichier <code>media.sql</code> doit être lancé dans Supabase.</p>`);
-      const f = await pickPhoto();
+      const f = await pickPhoto(true);
       if (!f) return;
+      if (f.type.startsWith("video/") && f.size > MAX_VIDEO) return toast("Vidéo trop lourde (max 20 Mo, environ 30 secondes).");
       S.postPhoto = f;
-      $("#pPrev").innerHTML = `<div class="prev"><img src="${URL.createObjectURL(f)}" alt=""><button type="button" class="link" id="pRm">✕ Retirer</button></div>`;
+      $("#pPrev").innerHTML = `<div class="prev">${vPreview(f)}<button type="button" class="link" id="pRm">✕ Retirer</button></div>`;
       $("#pRm").onclick = () => { S.postPhoto = null; $("#pPrev").innerHTML = ""; };
     };
     $("#feed").onclick = feedClick;
@@ -378,7 +392,7 @@
       <article class="post" data-id="${p.id}">
         <div class="phead"><button class="who" data-act="profile">${avatar(name, 40, p.author?.avatar_url)}</button><div><b class="whoname" data-act="profile">${esc(name)}</b><small>${ago(p.created_at)}</small></div>
           ${p.user_id === me ? `<button class="link del" data-act="del" aria-label="Supprimer">✕</button>` : ""}</div>
-        ${p.content ? `<p class="ptext">${esc(p.content)}</p>` : ""}${p.image_url ? `<img class="pimg" src="${esc(p.image_url)}" alt="" loading="lazy">` : ""}
+        ${p.content ? `<p class="ptext">${esc(p.content)}</p>` : ""}${p.image_url ? (isVideo(p.image_url) ? `<video class="pimg" src="${esc(p.image_url)}#t=0.1" controls playsinline preload="metadata"></video>` : `<img class="pimg" src="${esc(p.image_url)}" alt="" loading="lazy">`) : ""}
         ${likes.length || cs.length ? `<div class="pcount"><span>${likes.length ? "👍 " + likes.length : ""}</span><button class="link" data-act="toggle">${cs.length} commentaire${cs.length > 1 ? "s" : ""}</button></div>` : ""}
         <div class="pacts">
           <button data-act="like" class="${liked ? "on" : ""}">👍 J'aime</button>
@@ -402,12 +416,12 @@
   async function publishPost(e) {
     e.preventDefault();
     const f = e.target, content = f.c.value.trim();
-    if (!content && !S.postPhoto) return toast("Écris quelque chose ou ajoute une photo.");
+    if (!content && !S.postPhoto) return toast("Écris quelque chose ou ajoute une photo ou une vidéo.");
     const btn = f.querySelector(".btn");
     btn.disabled = true;
     let image_url = null;
     try { if (S.postPhoto) image_url = await uploadPhoto(S.postPhoto); }
-    catch (err) { btn.disabled = false; return toast("Photo non envoyée : " + err.message); }
+    catch (err) { btn.disabled = false; return toast("Envoi impossible : " + err.message); }
     const row = { group_id: S.gid, content }; if (image_url) row.image_url = image_url;
     const { data, error } = await db.from("posts").insert(row).select("id,user_id,content,created_at" + IU()).single();
     btn.disabled = false;
@@ -522,12 +536,14 @@
     let photo = null;
     $("#stPhoto", el).onclick = async () => {
       if (!S.hasMedia) return toast("Photos pas encore activées (media.sql).");
-      const f = await pickPhoto();
+      const f = await pickPhoto(true);
       if (!f) return;
+      const vid = f.type.startsWith("video/");
+      if (vid && f.size > MAX_VIDEO) return toast("Vidéo trop lourde (max 20 Mo, environ 30 secondes).");
       photo = f;
       const sp = $("#sp", el);
-      sp.style.background = `#000 center/cover url(${URL.createObjectURL(f)})`;
-      $("#stPhoto", el).textContent = "✔ Photo choisie (touche pour changer)";
+      sp.style.background = vid ? "#000" : `#000 center/cover url(${URL.createObjectURL(f)})`;
+      $("#stPhoto", el).textContent = vid ? "✔ Vidéo choisie (touche pour changer)" : "✔ Photo choisie (touche pour changer)";
     };
     $("#stGo", el).onclick = async (e) => {
       const content = $("#st", el).value.trim();
@@ -536,7 +552,7 @@
       const row = { group_id: S.gid, content, bg };
       if (photo) {
         try { row.image_url = await uploadPhoto(photo); }
-        catch (err) { e.target.disabled = false; return toast("Photo non envoyée : " + err.message); }
+        catch (err) { e.target.disabled = false; return toast("Envoi impossible : " + err.message); }
       }
       const { error } = await db.from("stories").insert(row);
       if (error) { e.target.disabled = false; return toast("Story non publiée : " + error.message); }
@@ -568,7 +584,7 @@
         <div class="vbars">${g.list.map((_, i) => `<i class="${i < si ? "done" : i === si ? "run" : ""}"></i>`).join("")}</div>
         <div class="vhead">${avatar(g.name, 38, g.avatar)}<div><b>${esc(g.uid === S.user.id ? "Ta story" : g.name)}</b><small>${ago(st.created_at)}</small></div>
           ${g.uid === S.user.id ? `<button class="vbtn" id="vDel" aria-label="Supprimer">🗑</button>` : ""}<button class="vbtn" id="vX" aria-label="Fermer">✕</button></div>
-        ${st.image_url ? `<img class="vimg" src="${esc(st.image_url)}" alt="">` : ""}${st.content ? `<div class="vtext ${st.image_url ? "cap" : ""}">${esc(st.content)}</div>` : ""}
+        ${st.image_url ? (isVideo(st.image_url) ? `<video class="vimg" id="vVid" src="${esc(st.image_url)}" playsinline autoplay></video>` : `<img class="vimg" src="${esc(st.image_url)}" alt="">`) : ""}${st.content ? `<div class="vtext ${st.image_url ? "cap" : ""}">${esc(st.content)}</div>` : ""}
         <button class="vnav l" id="vPrev" aria-label="Précédent"></button><button class="vnav r" id="vNext" aria-label="Suivant"></button>`;
       $("#vX", ov).onclick = close;
       $("#vPrev", ov).onclick = prev;
@@ -581,7 +597,12 @@
         S.stories = S.stories.filter((x) => x.id !== st.id);
         close();
       };
-      timer = setTimeout(next, 5000);
+      const vv = $("#vVid", ov);
+      if (vv) {
+        vv.onended = next;
+        vv.play().catch(() => { vv.muted = true; vv.play().catch(() => {}); });
+        timer = setTimeout(next, 45000);
+      } else timer = setTimeout(next, 5000);
     }
     function next() {
       if (si + 1 < groups[gi].list.length) { si++; show(); }
