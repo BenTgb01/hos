@@ -33,7 +33,10 @@
     groups: [],
     gid: null,
     tab: "home",
-    sub: "quiz",
+    sub: "class",
+    classLevel: null,
+    classSem: 1,
+    examTimer: null,
     channel: null,
     prev: "home",
     duelFriend: null,
@@ -237,7 +240,7 @@
   }
 
   // ---------- Structure de l'écran ----------
-  const TABS = [["home", "home", "Accueil"], ["learn", "learn", "Apprendre"], ["friends", "friends", "Amis"], ["notifs", "bell", "Alertes"], ["menu", "menu", "Menu"]];
+  const TABS = [["home", "home", "Accueil"], ["learn", "learn", "Classes"], ["friends", "friends", "Amis"], ["notifs", "bell", "Alertes"], ["menu", "menu", "Menu"]];
   function shell() {
     root.innerHTML = `
       <div class="sticky">
@@ -277,6 +280,7 @@
 
   function go(tab) {
     leaveChat();
+    clearInterval(S.examTimer);
     S.tab = tab;
     root.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     const v = $("#view");
@@ -694,18 +698,294 @@
     }
   }
 
+  // ---------- Classes ----------
+  const LEVELS = { A: ["Classe A", "1re année · Débutant"], B: ["Classe B", "2e année"], C: ["Classe C", "3e année · Licence"], G: ["Classe G", "Master 1"], M: ["Classe M", "Master 2"] };
+  const KINDS = { course: ["📘", "Cours"], control: ["📝", "Contrôle"], exam: ["🎓", "Examen"] };
+  const fmtDate = (iso) => new Date(iso).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const fmtHour = (d) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const clsErr = (m) => String(m || "").replace(/^.*?(Code incorrect|Cette séance[^"]*|Tu as déjà[^"]*|Temps écoulé|Réservé au professeur|Chaque question[^"]*)$/s, "$1");
+
+  async function classView(box) {
+    box.innerHTML = `<p class="muted center">Chargement…</p>`;
+    const [r, res] = await Promise.all([db.rpc("class_overview", { p_level: S.classLevel || null }), db.rpc("my_results")]);
+    if (!box.isConnected) return;
+    if (r.error) { box.innerHTML = notReady(r.error.message).replace("social.sql", "classes.sql"); return; }
+    const o = r.data;
+    S.classLevel = o.level; S.co = o;
+    const skew = new Date(o.now).getTime() - Date.now();
+    const nowS = () => new Date(Date.now() + skew);
+    const sem = S.classSem || 1;
+    const T = o.is_teacher;
+    const chips = Object.keys(LEVELS).map((l) => {
+      const locked = !T && l !== o.my_level;
+      return `<button class="lvl ${l === o.level ? "on" : ""} ${l === o.my_level && !T ? "mine" : ""} ${locked ? "locked" : ""}" data-lv="${l}"><b>${l}</b><small>${locked ? "🔒" : l === o.my_level && !T ? "Ma classe" : "&nbsp;"}</small></button>`;
+    }).join("");
+    let head = `<div class="lvls">${chips}</div>`;
+    if (!T && o.my_level === "D") head += `<section class="card flat center"><h2>🎓 Félicitations !</h2><p>Tu as terminé toutes les classes. Tu es diplômé(e) de House of Success.</p></section>`;
+    const sessions = (o.sessions || []).filter((s) => s.semester === sem);
+    const status = (s) => {
+      const start = s.starts_at ? new Date(s.starts_at) : null;
+      const end = start ? new Date(start.getTime() + s.duration_min * 60000) : null;
+      if (!s.published) return ["draft", "Brouillon"];
+      if (!start) return ["wait", "À programmer"];
+      if (s.done) return s.kind === "course" ? ["done", "Suivi ✅"] : ["done", `${s.score}/${s.total}`];
+      const n = nowS();
+      if (n < new Date(start.getTime() - 300000)) return ["wait", "À venir · " + fmtDate(start)];
+      if (s.kind === "course") return ["open", "Ouvert · " + fmtDate(start)];
+      if (n <= new Date(end.getTime() + 120000)) return ["open", "Ouvert jusqu'à " + fmtHour(end)];
+      return ["miss", "Manqué (0)"];
+    };
+    const row = (s) => {
+      const [st, txt] = status(s);
+      return `<button class="sess ${st}" data-sid="${s.id}"><span class="si">${KINDS[s.kind][0]}</span><span class="sb"><b>${esc(s.kind === "course" ? s.title : KINDS[s.kind][1] + " " + s.seq + " · " + s.title)}</b>
+        <small>${esc(txt)}${s.presenter === "ai" ? " · 🤖 Agent IA" : ""}${T && s.code ? " · Code : <code>" + esc(s.code) + "</code>" : ""}</small></span><span class="chev">›</span></button>`;
+    };
+    const group = (kind, label) => {
+      const l = sessions.filter((s) => s.kind === kind);
+      return `<h3 class="sect">${label}</h3>` + (l.length ? l.map(row).join("") : `<p class="muted small">Rien de programmé pour l'instant.</p>`);
+    };
+    let resCard = "";
+    if (!T && o.level === o.my_level && res.data && res.data.s1) {
+      const d = res.data, bar = (p) => `<div class="pbar"><i style="width:${Math.min(100, p || 0)}%"></i></div>`;
+      resCard = `<section class="card flat"><h3>📊 Mes résultats</h3>
+        <p class="muted">Semestre 1 : <b>${d.s1.avg}%</b></p>${bar(d.s1.avg)}
+        <p class="muted">Semestre 2 : <b>${d.s2.avg}%</b></p>${bar(d.s2.avg)}
+        <p>Moyenne de l'année : <b>${d.year}%</b> <small class="muted">(il faut 50% pour passer en classe supérieure)</small></p></section>`;
+    }
+    box.innerHTML = `${head}
+      ${o.can_view ? `
+      <section class="card flat"><h2>${LEVELS[o.level][0]} <small class="muted">· ${LEVELS[o.level][1]}</small></h2>
+        <p class="muted small">Chaque semestre : des cours, 3 contrôles et 1 examen. Pour entrer dans une séance, il faut son code.</p></section>
+      ${resCard}
+      <div class="seg"><button data-sem="1" class="${sem === 1 ? "active" : ""}">Semestre 1</button><button data-sem="2" class="${sem === 2 ? "active" : ""}">Semestre 2</button></div>
+      ${group("course", "📘 Cours")}${group("control", "📝 Contrôles")}${group("exam", "🎓 Examen")}
+      ${T ? `<div class="trow"><button class="btn" id="newSess">➕ Nouvelle séance</button><button class="btn ghost" id="results">📊 Résultats</button></div>` : ""}`
+      : `<section class="card flat"><p>🔒 Cette classe est réservée à ses élèves. Réussis ta classe (<b>${o.my_level}</b>) pour avancer.</p></section>`}`;
+    box.querySelectorAll("[data-lv]").forEach((b) => (b.onclick = () => {
+      if (b.classList.contains("locked")) return toast("Classe verrouillée 🔒 Réussis ta classe pour avancer.");
+      S.classLevel = b.dataset.lv; classView(box);
+    }));
+    box.querySelectorAll("[data-sem]").forEach((b) => (b.onclick = () => { S.classSem = +b.dataset.sem; classView(box); }));
+    box.querySelectorAll("[data-sid]").forEach((b) => (b.onclick = () => {
+      const s = o.sessions.find((x) => x.id === b.dataset.sid);
+      const [st, txt] = status(s);
+      if (T) return teacherSheet(s, box);
+      if (st === "wait") return toast(txt.replace("À venir · ", "Cette séance commence : "));
+      if (st === "done" && s.kind !== "course") return toast(`Épreuve déjà rendue : ${s.score}/${s.total}`);
+      if (st === "miss") return toast("Cette épreuve est terminée.");
+      codeSheet(s);
+    }));
+    if (T) {
+      $("#newSess").onclick = () => sessionEditor(null);
+      $("#results").onclick = () => resultsSheet(o.level, box);
+    }
+  }
+
+  function codeSheet(s) {
+    sheet(`<h3>${KINDS[s.kind][0]} ${esc(s.title)}</h3><p class="muted">Entre le code donné par ton professeur.</p>
+      <input id="codeIn" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="CODE" style="text-transform:uppercase;letter-spacing:.2em;text-align:center;font-size:1.3rem">
+      <button class="btn" id="codeGo">Entrer dans la séance</button>`);
+    $("#codeGo").onclick = async (e) => {
+      e.target.disabled = true;
+      const { data, error } = await db.rpc("open_session", { p_session: s.id, p_code: $("#codeIn").value });
+      e.target.disabled = false;
+      if (error) return toast(clsErr(error.message));
+      document.querySelector(".sheetbg")?.remove();
+      sessionPlayer(data);
+    };
+  }
+
+  function teacherSheet(s, box) {
+    sheet(`<h3>${KINDS[s.kind][0]} ${esc(s.title)}</h3>
+      <p class="muted">Code : <code>${esc(s.code || "")}</code>${s.published ? "" : " · brouillon"}</p>
+      <button class="btn" id="tPrev">👁 Aperçu</button><button class="btn ghost" id="tEdit">✏️ Modifier</button><button class="btn danger" id="tDel">🗑 Supprimer</button>`);
+    $("#tPrev").onclick = async () => {
+      const r = await db.rpc("open_session", { p_session: s.id, p_code: null });
+      if (r.error) return toast(clsErr(r.error.message));
+      document.querySelector(".sheetbg")?.remove(); sessionPlayer(r.data);
+    };
+    $("#tEdit").onclick = () => { document.querySelector(".sheetbg")?.remove(); sessionEditor(s.id); };
+    $("#tDel").onclick = async () => {
+      if (!confirm("Supprimer cette séance et tous ses résultats ?")) return;
+      const r = await db.rpc("delete_session", { p_id: s.id });
+      if (r.error) return toast(clsErr(r.error.message));
+      document.querySelector(".sheetbg")?.remove(); toast("Séance supprimée"); classView(box);
+    };
+  }
+
+  async function resultsSheet(level, box) {
+    const r = await db.rpc("class_results", { p_level: level });
+    if (r.error) return toast(clsErr(r.error.message));
+    const rows = r.data || [];
+    sheet(`<h3>📊 Résultats · ${LEVELS[level][0]}</h3>
+      ${rows.length ? `<table class="rtab"><tr><th>Élève</th><th>S1</th><th>S2</th><th>Année</th></tr>${rows.map((x) => `<tr><td>${esc(x.username)}</td><td>${x.s1}%</td><td>${x.s2}%</td><td class="${x.year >= 50 ? "ok" : "ko"}">${x.year}%</td></tr>`).join("")}</table>` : `<p class="muted">Aucun élève dans cette classe.</p>`}
+      <p class="muted small">Semestre = 40 % moyenne des contrôles + 60 % examen. Année = moyenne des 2 semestres. 50 % pour passer.</p>
+      <button class="btn danger" id="closeYear">✅ Clôturer l'année de cette classe</button>`);
+    $("#closeYear").onclick = async () => {
+      if (!confirm(`Clôturer l'année de la ${LEVELS[level][0]} ?\nLes élèves à 50 % ou plus passent en classe supérieure, les autres reprennent. Les séances sont recopiées en brouillon pour la nouvelle année.`)) return;
+      const c = await db.rpc("close_year", { p_level: level, p_pass: 50 });
+      if (c.error) return toast(clsErr(c.error.message));
+      document.querySelector(".sheetbg")?.remove();
+      toast(`Année clôturée : ${c.data.promoted} passent, ${c.data.repeated} reprennent.`); classView(box);
+    };
+  }
+
+  // ----- Lecteur de séance (cours, contrôle, examen) -----
+  function sessionPlayer(d) {
+    const v = $("#view");
+    v.className = "pad";
+    clearInterval(S.examTimer);
+    const who = d.presenter === "ai" ? "🤖 Agent IA" : "👨‍🏫 Professeur";
+    const head = `<div class="shead"><button class="round dark" id="sBack" aria-label="Retour">${icon("back", 22)}</button><div><b>${esc(d.title)}</b><br><small class="muted">${KINDS[d.kind][1]} · ${who}${d.preview ? " · aperçu" : ""}</small></div></div>
+      ${d.meet_url ? `<a class="btn ghost" href="${esc(d.meet_url)}" target="_blank" rel="noopener noreferrer">📹 Rejoindre la visio</a>` : ""}`;
+    const back = () => { clearInterval(S.examTimer); S.sub = "class"; go("learn"); };
+    if (d.kind === "course") {
+      const steps = d.steps || [];
+      let i = 0;
+      const draw = () => {
+        if (!steps.length) { v.innerHTML = head + `<p class="muted center">Le professeur n'a pas encore ajouté de contenu à ce cours.</p>`; $("#sBack").onclick = back; return; }
+        const st = steps[i];
+        v.innerHTML = `${head}<div class="pbar"><i style="width:${((i + 1) / steps.length) * 100}%"></i></div>
+          <section class="card flat lesson">${st.title ? `<h2>${esc(st.title)}</h2>` : ""}<p>${esc(st.text || "").replace(/\n/g, "<br>")}</p></section>
+          <div class="trow"><button class="btn ghost" id="sPrev" ${i === 0 ? "disabled" : ""}>← Précédent</button><button class="btn" id="sNext">${i === steps.length - 1 ? "Terminer ✅" : "Suivant →"}</button></div>
+          <p class="muted center small">Étape ${i + 1} / ${steps.length}</p>`;
+        $("#sBack").onclick = back;
+        $("#sPrev").onclick = () => { i--; draw(); };
+        $("#sNext").onclick = () => { if (i === steps.length - 1) { toast("Cours terminé 🎉"); back(); } else { i++; draw(); } };
+      };
+      return draw();
+    }
+    // contrôle / examen
+    const qs = d.questions || [];
+    if (d.preview) {
+      v.innerHTML = head + qs.map((q, n) => `<section class="card flat"><b>${n + 1}. ${esc(q.q)}</b>${q.o.map((o) => `<p class="opt static">${esc(o)}</p>`).join("")}</section>`).join("") + `<p class="muted center">Aperçu : les élèves répondent une seule fois.</p>`;
+      $("#sBack").onclick = back; return;
+    }
+    const skew = S.co ? new Date(S.co.now).getTime() - Date.now() : 0;
+    const ends = d.ends_at ? new Date(d.ends_at).getTime() : Date.now() + d.duration_min * 60000;
+    const answers = qs.map(() => -1);
+    let i = 0, finished = false;
+    const finish = async () => {
+      if (finished) return; finished = true; clearInterval(S.examTimer);
+      const r = await db.rpc("submit_session", { p_session: d.id, p_answers: answers });
+      if (r.error) { v.innerHTML = head + `<section class="card flat"><p class="ko">${esc(clsErr(r.error.message))}</p></section><button class="btn" id="sOk">Retour</button>`; $("#sBack").onclick = back; $("#sOk").onclick = back; return; }
+      const x = r.data;
+      v.innerHTML = `<section class="card flat center"><h2>${x.pct >= 50 ? "🎉" : "💪"} ${x.score} / ${x.total}</h2><p>Ta note : <b>${x.pct}%</b></p><p class="muted">Elle compte dans ta moyenne du semestre.</p></section><button class="btn" id="sOk">Retour à ma classe</button>`;
+      $("#sOk").onclick = back;
+    };
+    const draw = () => {
+      const q = qs[i];
+      v.innerHTML = `<div class="shead"><b>${esc(d.title)}</b><span class="timer" id="tm"></span></div>
+        <div class="pbar"><i style="width:${(i / qs.length) * 100}%"></i></div>
+        <section class="card flat"><b>${i + 1}. ${esc(q.q)}</b>${q.o.map((o, k) => `<button class="opt ${answers[i] === k ? "picked" : ""}" data-k="${k}">${esc(o)}</button>`).join("")}</section>
+        <div class="trow"><button class="btn ghost" id="qPrev" ${i === 0 ? "disabled" : ""}>←</button><button class="btn" id="qNext">${i === qs.length - 1 ? "Rendre l'épreuve" : "Suivant →"}</button></div>`;
+      v.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { answers[i] = +b.dataset.k; v.querySelectorAll("[data-k]").forEach((x) => x.classList.toggle("picked", x === b)); }));
+      $("#qPrev").onclick = () => { i--; draw(); };
+      $("#qNext").onclick = () => { if (i === qs.length - 1) { if (confirm("Rendre l'épreuve ? Tu ne pourras plus la modifier.")) finish(); } else { i++; draw(); } };
+      tick();
+    };
+    const tick = () => {
+      const left = Math.max(0, Math.floor((ends - (Date.now() + skew)) / 1000));
+      const el = $("#tm"); if (el) el.textContent = `⏱ ${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
+      if (left <= 0) finish();
+    };
+    if (!qs.length) { v.innerHTML = head + `<p class="muted center">Cette épreuve n'a pas de questions.</p>`; $("#sBack").onclick = back; return; }
+    draw();
+    S.examTimer = setInterval(tick, 1000);
+  }
+
+  // ----- Éditeur du professeur -----
+  const toLocalInput = (iso) => { if (!iso) return ""; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  const stepsToText = (steps) => (steps || []).map((s) => (s.title ? "# " + s.title + "\n" : "") + (s.text || "")).join("\n\n");
+  const textToSteps = (t) => t.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean).map((b) => {
+    const m = b.match(/^#\s*(.+)\n?([\s\S]*)$/);
+    return m ? { title: m[1].trim(), text: m[2].trim() } : { title: "", text: b };
+  });
+  const qsToText = (qs) => (qs || []).map((q) => q.q + "\n" + q.o.map((o, k) => (k === q.a ? "* " : "") + o).join("\n")).join("\n\n");
+  function textToQs(t) {
+    const out = [];
+    const blocks = t.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+    for (let n = 0; n < blocks.length; n++) {
+      const lines = blocks[n].split("\n").map((l) => l.trim()).filter(Boolean);
+      const opts = lines.slice(1);
+      const good = opts.map((o, k) => (o.startsWith("*") ? k : -1)).filter((k) => k >= 0);
+      if (lines.length < 3 || opts.length > 5) throw new Error(`Question ${n + 1} : écris la question puis 2 à 5 réponses.`);
+      if (good.length !== 1) throw new Error(`Question ${n + 1} : marque la bonne réponse avec une * au début (une seule).`);
+      out.push({ q: lines[0], o: opts.map((o) => o.replace(/^\*\s*/, "")), a: good[0] });
+    }
+    return out;
+  }
+
+  async function sessionEditor(id) {
+    const v = $("#view");
+    v.className = "pad";
+    let s = { kind: "course", semester: S.classSem || 1, seq: 1, title: "", description: "", starts_at: null, duration_min: 60, presenter: "teacher", meet_url: "", steps: [], questions: [], published: false, code: "" };
+    if (id) {
+      const r = await db.rpc("session_admin", { p_id: id });
+      if (r.error) return toast(clsErr(r.error.message));
+      s = { ...s, ...r.data, meet_url: r.data.meet_url || "" };
+    }
+    const lv = S.classLevel;
+    const sel = (n, opts, cur) => `<select id="${n}">${opts.map(([k, l]) => `<option value="${k}" ${String(k) === String(cur) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+    v.innerHTML = `<div class="shead"><button class="round dark" id="eBack" aria-label="Retour">${icon("back", 22)}</button><b>${id ? "Modifier" : "Nouvelle"} séance · ${LEVELS[lv][0]}</b></div>
+      <label>Type ${sel("eKind", [["course", "📘 Cours"], ["control", "📝 Contrôle"], ["exam", "🎓 Examen"]], s.kind)}</label>
+      <label>Semestre ${sel("eSem", [[1, "Semestre 1"], [2, "Semestre 2"]], s.semester)}</label>
+      <label id="seqL">Numéro ${sel("eSeq", [[1, "1"], [2, "2"], [3, "3"]], s.seq)}<small class="muted">Contrôles : 1, 2 ou 3. Examen : 1.</small></label>
+      <label>Titre<input id="eTitle" maxlength="80" value="${esc(s.title)}" placeholder="Ex : Les verbes irréguliers"></label>
+      <label>Description (facultatif)<input id="eDesc" maxlength="300" value="${esc(s.description)}"></label>
+      <label>Date et heure<input id="eStart" type="datetime-local" value="${toLocalInput(s.starts_at)}"></label>
+      <label>Durée (minutes)<input id="eDur" type="number" min="5" max="240" value="${s.duration_min}"></label>
+      <label>Qui présente ${sel("ePres", [["teacher", "👨‍🏫 Le professeur"], ["ai", "🤖 L'agent IA (cours préparé)"]], s.presenter)}</label>
+      <label>Lien de visio (facultatif, https://…)<input id="eMeet" value="${esc(s.meet_url)}" placeholder="https://meet.jit.si/MaClasse"></label>
+      <label>Code d'entrée<input id="eCode" maxlength="12" value="${esc(s.code || "")}" placeholder="Laisse vide : un code est créé" style="text-transform:uppercase"></label>
+      <label id="stepsL">Contenu du cours<textarea id="eSteps" rows="8" placeholder="# Titre de l'étape 1&#10;Texte de l'étape.&#10;&#10;# Titre de l'étape 2&#10;Texte…">${esc(stepsToText(s.steps))}</textarea><small class="muted">Sépare chaque étape par une ligne vide. Une ligne qui commence par # est le titre de l'étape.</small></label>
+      <label id="qsL">Questions<textarea id="eQs" rows="10" placeholder="What is the past of go?&#10;goed&#10;* went&#10;gone">${esc(qsToText(s.questions))}</textarea><small class="muted">Une question, puis ses réponses, une par ligne. Mets une * devant la bonne. Ligne vide entre deux questions.</small><small id="qCount" class="muted"></small></label>
+      <label class="chk"><input id="ePub" type="checkbox" ${s.published ? "checked" : ""}> Publier (visible par les élèves)</label>
+      <button class="btn" id="eSave">Enregistrer</button>`;
+    const sync = () => {
+      const k = $("#eKind").value;
+      $("#seqL").hidden = k === "course"; $("#qsL").hidden = k === "course"; $("#stepsL").hidden = k !== "course";
+      $("#eSeq").querySelectorAll("option").forEach((o) => (o.hidden = k === "exam" && o.value !== "1"));
+      if (k === "exam") $("#eSeq").value = "1";
+    };
+    $("#eKind").onchange = sync; sync();
+    $("#eQs").oninput = () => { try { $("#qCount").textContent = textToQs($("#eQs").value).length + " question(s) reconnue(s)"; } catch (e) { $("#qCount").textContent = e.message; } };
+    $("#eQs").oninput();
+    $("#eBack").onclick = () => { S.sub = "class"; go("learn"); };
+    $("#eSave").onclick = async (e) => {
+      const kind = $("#eKind").value;
+      let questions = [];
+      try { if (kind !== "course") questions = textToQs($("#eQs").value); } catch (err) { return toast(err.message); }
+      if ($("#eTitle").value.trim().length < 3) return toast("Donne un titre à la séance.");
+      const meet = $("#eMeet").value.trim();
+      if (meet && !/^https:\/\/\S+$/.test(meet)) return toast("Le lien de visio doit commencer par https://");
+      const payload = { id: id || null, level: lv, semester: +$("#eSem").value, kind, seq: kind === "course" ? 1 : +$("#eSeq").value,
+        title: $("#eTitle").value.trim(), description: $("#eDesc").value.trim(),
+        starts_at: $("#eStart").value ? new Date($("#eStart").value).toISOString() : null,
+        duration_min: +$("#eDur").value || 60, presenter: $("#ePres").value, meet_url: meet || null,
+        code: $("#eCode").value.trim(), steps: kind === "course" ? textToSteps($("#eSteps").value) : [], questions,
+        published: $("#ePub").checked };
+      e.target.disabled = true;
+      const r = await db.rpc("save_session", { p: payload });
+      e.target.disabled = false;
+      if (r.error) return toast(/one_control_exam_slot/.test(r.error.message) ? "Ce contrôle/examen existe déjà pour ce semestre." : clsErr(r.error.message));
+      toast("Séance enregistrée ✔"); S.sub = "class"; S.classSem = payload.semester; go("learn");
+    };
+  }
+
   // ---------- Apprendre ----------
   function learnView() {
     const v = $("#view");
     v.innerHTML = `
-      <div class="seg"><button data-sub="quiz" class="${S.sub !== "duel" ? "active" : ""}">🧠 Quiz</button><button data-sub="duel" class="${S.sub === "duel" ? "active" : ""}">⚔️ Duels</button></div>
+      <div class="seg"><button data-sub="class" class="${S.sub === "class" || !S.sub ? "active" : ""}">🏫 Ma classe</button><button data-sub="quiz" class="${S.sub === "quiz" ? "active" : ""}">🧠 Quiz</button><button data-sub="duel" class="${S.sub === "duel" ? "active" : ""}">⚔️ Duels</button></div>
       <div id="lbody"></div>`;
     v.querySelectorAll("[data-sub]").forEach((b) => (b.onclick = () => { S.sub = b.dataset.sub; learnView(); }));
     const box = $("#lbody");
     if (S.sub === "duel") {
       if (!curGroup()) box.innerHTML = `<section class="card flat"><p>Les duels se jouent entre amis d'un même groupe.</p><button class="btn" id="g2">Créer ou rejoindre un groupe</button></section>`, ($("#g2").onclick = () => go("friends"));
       else duelView(box);
-    } else quizHome(box);
+    } else if (S.sub === "quiz") quizHome(box);
+    else classView(box);
   }
 
   function quizHome(box) {
@@ -1105,7 +1385,7 @@
   db.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT" || !session) {
       leaveChat(); clearInterval(S.poll);
-      S.booted = false; S.user = null; S.groups = []; S.gid = null; S.tab = "home"; S.sub = "quiz"; S.stories = [];
+      S.booted = false; S.user = null; S.groups = []; S.gid = null; S.tab = "home"; S.sub = "class"; S.classLevel = null; S.stories = [];
       authView();
     } else if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
       // setTimeout évite de bloquer le client Supabase pendant l'événement

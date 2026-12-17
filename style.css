@@ -204,3 +204,31 @@ img.av { border-radius: 50%; display: inline-block; flex: none; }
 .chathead .who { border: 0; background: none; padding: 0; cursor: pointer; }
 .msg small { display: block; text-align: right; }
 .chip .dot { display: inline-grid; vertical-align: middle; margin-left: 4px; }
+
+/* ===== v6 : classes ===== */
+[hidden] { display: none !important; }
+.lvls { display: flex; gap: 8px; margin-bottom: 8px; }
+.lvl { flex: 1; border: 2px solid var(--line); background: var(--card); color: var(--text); border-radius: 14px; padding: 8px 0 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 0; }
+.lvl b { font-size: 1.5rem; } .lvl small { font-size: .62rem; color: var(--muted); min-height: 1em; }
+.lvl.on { border-color: #1877f2; background: rgba(24,119,242,.12); }
+.lvl.mine small { color: #1877f2; font-weight: 700; }
+.lvl.locked { opacity: .55; }
+.sess { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 12px; padding: 10px 12px; margin: 6px 0; font: inherit; cursor: pointer; }
+.sess .si { font-size: 1.6rem; } .sess .sb { flex: 1; min-width: 0; } .sess b { display: block; } .sess small { color: var(--muted); }
+.sess .chev { color: var(--muted); font-size: 1.4rem; }
+.sess.open { border-color: #16a34a; } .sess.open small { color: #16a34a; font-weight: 600; }
+.sess.done { opacity: .85; } .sess.miss small { color: #dc2626; } .sess.draft { border-style: dashed; }
+.small { font-size: .85rem; }
+.pbar { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 6px 0 10px; }
+.pbar i { display: block; height: 100%; background: #1877f2; border-radius: 99px; }
+.trow { display: flex; gap: 8px; margin: 12px 0; } .trow .btn { flex: 1; margin: 0; }
+.shead { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; } .shead > div, .shead > b { flex: 1; }
+.timer { font-variant-numeric: tabular-nums; font-weight: 700; background: var(--card); border: 1px solid var(--line); padding: 4px 10px; border-radius: 99px; }
+.lesson { font-size: 1.08rem; line-height: 1.6; }
+.opt.picked { border-color: #1877f2; background: rgba(24,119,242,.15); } .opt.static { cursor: default; }
+.rtab { width: 100%; border-collapse: collapse; margin: 8px 0; } .rtab th, .rtab td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; font-size: .92rem; }
+label { display: block; margin: 10px 0 0; font-weight: 600; font-size: .92rem; }
+label select, label input:not([type=checkbox]), label textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-weight: 400; }
+label small { display: block; font-weight: 400; } label.chk { display: flex; gap: 8px; align-items: center; }
+code { background: var(--bg); padding: 1px 6px; border-radius: 6px; }
+label textarea { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); }
