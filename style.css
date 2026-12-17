@@ -232,3 +232,5 @@ label select, label input:not([type=checkbox]), label textarea { display: block;
 label small { display: block; font-weight: 400; } label.chk { display: flex; gap: 8px; align-items: center; }
 code { background: var(--bg); padding: 1px 6px; border-radius: 6px; }
 label textarea { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); }
+
+#netbar{position:fixed;left:0;right:0;bottom:0;z-index:90;background:#b3261e;color:#fff;text-align:center;padding:8px;font-size:14px;font-weight:600}

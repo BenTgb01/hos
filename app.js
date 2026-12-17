@@ -1381,6 +1381,21 @@
     };
   }
 
+  // ---------- Filet de sécurité : réseau coupé / erreur imprévue ----------
+  function netBanner() {
+    let b = document.getElementById("netbar");
+    if (!navigator.onLine) {
+      if (!b) { b = document.createElement("div"); b.id = "netbar"; b.textContent = "📡 Pas de connexion internet"; document.body.appendChild(b); }
+    } else if (b) b.remove();
+  }
+  window.addEventListener("online", netBanner);
+  window.addEventListener("offline", netBanner);
+  window.addEventListener("unhandledrejection", (e) => {
+    e.preventDefault();
+    toast(navigator.onLine ? "Oups, un souci. Réessaie." : "Pas de connexion internet.");
+  });
+  netBanner();
+
   // ---------- Lancement ----------
   db.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT" || !session) {
