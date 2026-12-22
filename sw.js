@@ -1,6 +1,6 @@
 // Service worker : permet d'installer l'app et de l'ouvrir même avec une connexion lente.
 // Changez CACHE (v1 → v2…) à chaque mise à jour pour forcer le rafraîchissement.
-const CACHE = "hos-v13";
+const CACHE = "hos-v14";
 const SHELL = ["./", "index.html", "style.css", "app.js", "questions.js", "config.js", "manifest.json", "icon.svg", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {

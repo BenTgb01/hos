@@ -267,16 +267,16 @@
   }
 
   // ---------- Structure de l'écran ----------
-  const TABS = [["home", "home", "Accueil"], ["learn", "learn", "Classes"], ["friends", "friends", "Membres"], ["notifs", "bell", "Notifs"], ["menu", "menu", "Menu"]];
+  const TABS = [["home", "home", "Accueil"], ["friends", "friends", "Membres"], ["menu", "menu", "Menu"], ["msgs", "chat", "Messages"], ["learn", "learn", "Classes"]];
   function shell() {
     root.innerHTML = `
       <div class="sticky">
-        <header class="top"><strong class="brand">HOS</strong><button class="round" id="chatBtn" aria-label="Messages">${icon("chat", 22)}<i class="badge hb" id="b-msgs" hidden></i></button></header>
+        <header class="top"><strong class="brand">HOS</strong><button class="round" id="chatBtn" aria-label="Notifications">${icon("bell", 22)}<i class="badge hb" id="b-notifs" hidden></i></button></header>
         <nav class="tabs">${TABS.map(([id, ic, lb]) => `<button data-tab="${id}" aria-label="${lb}">${icon(ic)}<i class="badge" id="b-${id}" hidden></i><small>${lb}</small></button>`).join("")}</nav>
       </div>
       <main id="view"></main>`;
     root.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => go(b.dataset.tab)));
-    $("#chatBtn").onclick = () => { if (!["chat", "msgs", "dm"].includes(S.tab)) S.prev = S.tab; go("msgs"); };
+    $("#chatBtn").onclick = () => go("notifs");
     go(["chat", "msgs", "dm"].includes(S.tab) ? "home" : S.tab);
     refreshBadges();
     clearInterval(S.poll);
@@ -790,8 +790,8 @@
     let follow = "";
     if (!T && o.level === o.my_level && res.data && res.data["s" + sem]) {
       const d = res.data, x = d["s" + sem], mx = d.max_abs || 3;
-      const warn = x.abs >= mx ? `<p class="ko small">Tu as atteint la limite d'absences : tu n'as plus accès aux contrôles de ce semestre (note 0).</p>`
-        : x.abs > 0 ? `<p class="small" style="color:#b45309">Encore ${mx - x.abs} absence(s) possible(s) avant d'être bloqué(e) aux contrôles.</p>` : "";
+      const warn = x.abs >= mx ? `<p class="ko small">Tu as atteint la limite d'absences : tu ne peux plus passer l'examen de ce semestre. Les contrôles restent ouverts.</p>`
+        : x.abs > 0 ? `<p class="small" style="color:#b45309">Encore ${mx - x.abs} absence(s) possible(s) avant d'être bloqué(e) à l'examen.</p>` : "";
       const zw = x.zeros >= 2 ? `<p class="ko small">2 zéros dans un semestre : tu reprends l'année.</p>` : x.zeros === 1 ? `<p class="small" style="color:#b45309">Attention : au 2e zéro dans le semestre, tu reprends toute l'année.</p>` : "";
       follow = `<section class="card flat"><h3>⚠️ Mon suivi · semestre ${sem}</h3>
         <p>Absences : <b class="${x.abs >= mx ? "ko" : ""}">${x.abs} sur ${mx}</b> autorisées · Zéros : <b class="${x.zeros >= 2 ? "ko" : ""}">${x.zeros} sur 2</b></p>${warn}${zw}</section>`;
