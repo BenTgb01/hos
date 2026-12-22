@@ -267,7 +267,7 @@
   }
 
   // ---------- Structure de l'écran ----------
-  const TABS = [["home", "home", "Accueil"], ["learn", "learn", "Classes"], ["friends", "friends", "Membres"], ["notifs", "bell", "Alertes"], ["menu", "menu", "Menu"]];
+  const TABS = [["home", "home", "Accueil"], ["learn", "learn", "Classes"], ["friends", "friends", "Membres"], ["notifs", "bell", "Notifs"], ["menu", "menu", "Menu"]];
   function shell() {
     root.innerHTML = `
       <div class="sticky">
