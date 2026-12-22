@@ -122,3 +122,11 @@ Badges, défis entre deux amis, audio de prononciation (Web Speech API), rappel 
 ## Mise à jour v5 : thème noir/blanc, photos, messages privés
 1. Base de données : `media.sql` (déjà appliqué si Claude est connecté à Supabase).
 2. GitHub : remplacez `app.js`, `style.css`, `sw.js`. Ne touchez pas à `config.js`.
+
+## Version 11 : règles de classe, membres, anti-triche
+Lancer dans Supabase (une seule fois, déjà fait par Claude) : `rules.sql` (après `classes.sql` et `guests.sql`).
+- Inscription avec domaine d'activité ; onglet Membres (annuaire, recherche, filtre par domaine).
+- Quiz par thèmes, mot du jour et points retirés.
+- Absences : 3 par semestre (réglage `max_absences` dans `app_settings`). À la limite : plus d'accès aux contrôles, note 0.
+- Sortir d'un contrôle ou d'un examen = 0. Le professeur peut annuler un zéro (Résultats › Sorties détectées).
+- 2 zéros dans un semestre = reprise de l'année à la clôture.

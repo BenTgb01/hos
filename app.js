@@ -168,6 +168,7 @@
   const curGroup = () => S.groups.find((g) => g.id === S.gid) || null;
 
   // ---------- Authentification ----------
+  const FIELDS = ["Étudiant(e)","Élève","Santé","Commerce","Éducation","Informatique","Agriculture","Artisanat","Administration","Transport","Autre"];
   function authView(mode = "login") {
     const signup = mode === "signup";
     root.innerHTML = `
@@ -175,9 +176,12 @@
         <div class="hero"><div class="logo">🏠</div><h1>House of Success</h1><p><b>HOS</b></p><p>Pratiquez l'anglais chaque jour, avec vos amis.</p></div>
         <form id="authForm" class="card">
           <h2>${signup ? "Créer un compte" : "Se connecter"}</h2>
-          ${signup ? `<label>Pseudo<input name="username" required minlength="2" maxlength="20" placeholder="Ex : Koffi" autocomplete="nickname"></label>` : ""}
+          ${signup ? `<label>Pseudo<input name="username" required minlength="2" maxlength="20" placeholder="Ex : Koffi" autocomplete="nickname"></label>
+          <label>Prénom et nom <small class="muted">(facultatif)</small><input name="full_name" maxlength="60" placeholder="Pour qu'on se reconnaisse" autocomplete="name"></label>
+          <label>Domaine d'activité<select name="field" required><option value="">Choisir…</option>${FIELDS.map((x) => `<option>${x}</option>`).join("")}</select></label>` : ""}
           <label>E-mail<input name="email" type="email" required autocomplete="email" placeholder="vous@exemple.com"></label>
           <label>Mot de passe<input name="password" type="password" required minlength="6" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="6 caractères minimum"></label>
+          ${signup ? `<p class="muted small">ℹ️ Ton pseudo, ton domaine d'activité et ton prénom sont visibles par les membres de HOS.</p>` : ""}
           <button class="btn" type="submit">${signup ? "Créer mon compte" : "Se connecter"}</button>
           <p class="switch">${signup ? "Déjà un compte ?" : "Pas encore de compte ?"} <a href="#" id="toggle">${signup ? "Se connecter" : "S'inscrire"}</a></p>
         </form>
@@ -193,7 +197,7 @@
           const { data, error } = await db.auth.signUp({
             email: f.get("email").trim(),
             password: f.get("password"),
-            options: { data: { username: f.get("username").trim() } }
+            options: { data: { username: f.get("username").trim(), full_name: (f.get("full_name") || "").trim(), field: f.get("field") } }
           });
           if (error) throw error;
           if (!data.session) { toast("Compte créé ! Vérifiez votre e-mail pour confirmer."); btn.disabled = false; }
@@ -263,11 +267,11 @@
   }
 
   // ---------- Structure de l'écran ----------
-  const TABS = [["home", "home", "Accueil"], ["learn", "learn", "Classes"], ["friends", "friends", "Amis"], ["notifs", "bell", "Alertes"], ["menu", "menu", "Menu"]];
+  const TABS = [["home", "home", "Accueil"], ["learn", "learn", "Classes"], ["friends", "friends", "Membres"], ["notifs", "bell", "Alertes"], ["menu", "menu", "Menu"]];
   function shell() {
     root.innerHTML = `
       <div class="sticky">
-        <header class="top"><strong class="brand">HOS</strong><span class="pill" id="topPts"></span><button class="round" id="chatBtn" aria-label="Messages">${icon("chat", 22)}<i class="badge hb" id="b-msgs" hidden></i></button></header>
+        <header class="top"><strong class="brand">HOS</strong><button class="round" id="chatBtn" aria-label="Messages">${icon("chat", 22)}<i class="badge hb" id="b-msgs" hidden></i></button></header>
         <nav class="tabs">${TABS.map(([id, ic, lb]) => `<button data-tab="${id}" aria-label="${lb}">${icon(ic)}<i class="badge" id="b-${id}" hidden></i><small>${lb}</small></button>`).join("")}</nav>
       </div>
       <main id="view"></main>`;
@@ -302,6 +306,7 @@
   }
 
   function go(tab) {
+    if (document.body.classList.contains("exam") && S.guardOff && tab !== "learn") { document.body.classList.remove("exam"); S.guardOff(); }
     leaveChat();
     clearInterval(S.examTimer);
     S.tab = tab;
@@ -335,10 +340,8 @@
     v.innerHTML = `
       <div class="stories" id="storiesRow"></div>
       <div class="chips">
-        <button class="chip" data-story="daily">🎯 Défi du jour <small>${S.stats.dailyDone ? "✅" : "x2"}</small></button>
-        <button class="chip" data-story="word">📖 Mot du jour</button>
         <button class="chip" data-story="duel">⚔️ Duels ${S.duelsTodo ? `<small class="dot">${S.duelsTodo}</small>` : ""}</button>
-        <button class="chip" data-story="rank">🏆 Classement</button>
+        <button class="chip" data-story="rank">👥 Membres</button>
       </div>
       ${g ? `
       <section class="composer">
@@ -639,15 +642,9 @@
     const mine = uid === S.user.id;
     v.innerHTML = `<div class="chathead"><button class="round dark" id="pBack" aria-label="Retour">${icon("back", 22)}</button><b>Profil</b></div><p class="muted center">Chargement…</p>`;
     $("#pBack").onclick = () => go(S.prev && S.prev !== "profile" ? S.prev : "home");
-    let pr = await db.from("profiles").select("id,username,bio" + AU()).eq("id", uid).maybeSingle();
+    let pr = await db.from("profiles").select("id,username,bio,field,full_name" + AU()).eq("id", uid).maybeSingle();
     if (pr.error) pr = await db.from("profiles").select("id,username").eq("id", uid).maybeSingle();
     const prof = pr.data || { id: uid, username: mine ? S.profile.username : "Ami" };
-    let pts = mine ? S.stats.points : null;
-    if (S.gid) {
-      const rows = await fetchLeaderboard();
-      const r = rows.find((x) => x.user_id === uid);
-      if (r) pts = r.total_points;
-    }
     if (S.tab !== "profile") return;
     const hasStory = S.stories.some((x) => x.user_id === uid);
     v.innerHTML = `
@@ -656,9 +653,11 @@
         <div class="cover"></div>
         <div class="pav ${hasStory ? "hasstory" : ""}">${avatar(prof.username, 96, prof.avatar_url)}</div>
         <h2>${esc(prof.username)}</h2>
+        ${prof.full_name ? `<p class="muted center">${esc(prof.full_name)}</p>` : ""}
+        ${prof.field ? `<p class="center"><span class="role">${esc(prof.field)}</span></p>` : ""}
         <p class="bio" id="bioTxt">${prof.bio ? esc(prof.bio) : `<span class="muted">${mine ? "Ajoute une bio pour te présenter 🙂" : "Pas encore de bio."}</span>`}</p>
-        <div class="stats"><div class="stat"><b>${pts ?? "–"}</b><span>points</span></div><div class="stat"><b id="pPosts">…</b><span>publications</span></div></div>
-        ${mine ? `<button class="btn ghost" id="editPhoto">📷 Changer ma photo</button><button class="btn ghost" id="editBio">✏️ Modifier ma bio</button>` : `<button class="btn" id="pMsg">💬 Envoyer un message</button><button class="btn ghost" id="pDuel">⚔️ Défier ${esc(prof.username)}</button>`}
+        <div class="stats"><div class="stat"><b id="pPosts">…</b><span>publications</span></div></div>
+        ${mine ? `<button class="btn ghost" id="editPhoto">📷 Changer ma photo</button><button class="btn ghost" id="editBio">✏️ Modifier mes informations</button>` : `<button class="btn" id="pMsg">💬 Envoyer un message</button><button class="btn ghost" id="pDuel">⚔️ Défier ${esc(prof.username)}</button>`}
         <div id="bioBox"></div>
       </section>
       <h3 class="sect pad2">Publications</h3>
@@ -676,13 +675,18 @@
       } catch (err) { toast("Photo non enregistrée : " + err.message); }
     };
     if (mine) $("#editBio").onclick = () => {
-      $("#bioBox").innerHTML = `<form id="bioForm"><textarea name="b" rows="3" maxlength="150" placeholder="Ex : J'apprends l'anglais pour voyager ✈️">${esc(prof.bio || "")}</textarea><button class="btn">Enregistrer</button></form>`;
+      $("#bioBox").innerHTML = `<form id="bioForm">
+        <label>Prénom et nom<input name="n" maxlength="60" value="${esc(prof.full_name || "")}"></label>
+        <label>Domaine d'activité<select name="f"><option value="">—</option>${FIELDS.map((x) => `<option ${x === prof.field ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+        <label>Présentation<textarea name="b" rows="3" maxlength="150" placeholder="Ex : J'apprends l'anglais pour voyager ✈️">${esc(prof.bio || "")}</textarea></label>
+        <button class="btn">Enregistrer</button></form>`;
       $("#bioForm").onsubmit = async (e) => {
         e.preventDefault();
-        const bio = e.target.b.value.trim();
-        const r = await db.from("profiles").update({ bio: bio || null }).eq("id", S.user.id);
-        if (r.error) return toast("Bio non enregistrée (stories.sql lancé ?)");
-        S.profile.bio = bio; toast("Bio enregistrée ✔"); profileView();
+        const f = e.target;
+        const upd = { bio: f.b.value.trim() || null, full_name: f.n.value.trim() || null, field: f.f.value || null };
+        const r = await db.from("profiles").update(upd).eq("id", S.user.id);
+        if (r.error) return toast("Informations non enregistrées.");
+        S.profile.bio = upd.bio; toast("Enregistré ✔"); profileView();
       };
     };
     else { $("#pDuel").onclick = () => { S.duelFriend = uid; S.sub = "duel"; go("learn"); }; $("#pMsg").onclick = () => { S.dmWith = uid; S.prev = "profile"; go("dm"); }; }
@@ -734,7 +738,7 @@
   const KINDS = { course: ["📘", "Cours"], control: ["📝", "Contrôle"], exam: ["🎓", "Examen"] };
   const fmtDate = (iso) => new Date(iso).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const fmtHour = (d) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-  const clsErr = (m) => String(m || "").replace(/^.*?(Code incorrect|Cette séance[^"]*|Tu as déjà[^"]*|Temps écoulé|Réservé au professeur|Chaque question[^"]*)$/s, "$1");
+  const clsErr = (m) => String(m || "").replace(/^.*?(Code incorrect|Cette séance[^"]*|Tu as déjà[^"]*|Temps écoulé|Réservé au professeur|Chaque question[^"]*|Accès refusé[^"]*|Tu as quitté[^"]*)$/s, "$1");
 
   async function classView(box) {
     box.innerHTML = `<p class="muted center">Chargement…</p>`;
@@ -783,11 +787,20 @@
         <p class="muted">Semestre 2 : <b>${d.s2.avg}%</b></p>${bar(d.s2.avg)}
         <p>Moyenne de l'année : <b>${d.year}%</b> <small class="muted">(il faut 50% pour passer en classe supérieure)</small></p></section>`;
     }
+    let follow = "";
+    if (!T && o.level === o.my_level && res.data && res.data["s" + sem]) {
+      const d = res.data, x = d["s" + sem], mx = d.max_abs || 3;
+      const warn = x.abs >= mx ? `<p class="ko small">Tu as atteint la limite d'absences : tu n'as plus accès aux contrôles de ce semestre (note 0).</p>`
+        : x.abs > 0 ? `<p class="small" style="color:#b45309">Encore ${mx - x.abs} absence(s) possible(s) avant d'être bloqué(e) aux contrôles.</p>` : "";
+      const zw = x.zeros >= 2 ? `<p class="ko small">2 zéros dans un semestre : tu reprends l'année.</p>` : x.zeros === 1 ? `<p class="small" style="color:#b45309">Attention : au 2e zéro dans le semestre, tu reprends toute l'année.</p>` : "";
+      follow = `<section class="card flat"><h3>⚠️ Mon suivi · semestre ${sem}</h3>
+        <p>Absences : <b class="${x.abs >= mx ? "ko" : ""}">${x.abs} sur ${mx}</b> autorisées · Zéros : <b class="${x.zeros >= 2 ? "ko" : ""}">${x.zeros} sur 2</b></p>${warn}${zw}</section>`;
+    }
     box.innerHTML = `${head}
       ${o.can_view ? `
       <section class="card flat"><h2>${LEVELS[o.level][0]} <small class="muted">· ${LEVELS[o.level][1]}</small></h2>
         <p class="muted small">Chaque semestre : des cours, 3 contrôles et 1 examen. Pour entrer dans une séance, il faut son code.</p></section>
-      ${resCard}
+      ${resCard}${follow}
       <div class="seg"><button data-sem="1" class="${sem === 1 ? "active" : ""}">Semestre 1</button><button data-sem="2" class="${sem === 2 ? "active" : ""}">Semestre 2</button></div>
       ${group("course", "📘 Cours")}${group("control", "📝 Contrôles")}${group("exam", "🎓 Examen")}
       ${T ? `<div class="trow"><button class="btn" id="newSess">➕ Nouvelle séance</button><button class="btn ghost" id="results">📊 Résultats</button></div>` : ""}`
@@ -814,6 +827,7 @@
 
   function codeSheet(s) {
     sheet(`<h3>${KINDS[s.kind][0]} ${esc(s.title)}</h3><p class="muted">Entre le code donné par ton professeur.</p>
+      ${s.kind !== "course" ? `<p class="ko small">⚠️ Une fois la séance ouverte, si tu quittes l'application, verrouilles l'écran ou changes d'appli, tu as <b>0 immédiatement</b>. Une seule tentative.</p>` : ""}
       <input id="codeIn" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="CODE" style="text-transform:uppercase;letter-spacing:.2em;text-align:center;font-size:1.3rem">
       <button class="btn" id="codeGo">Entrer dans la séance</button>`);
     $("#codeGo").onclick = async (e) => {
@@ -849,11 +863,22 @@
     if (r.error) return toast(clsErr(r.error.message));
     const rows = r.data || [];
     sheet(`<h3>📊 Résultats · ${LEVELS[level][0]}</h3>
-      ${rows.length ? `<table class="rtab"><tr><th>Élève</th><th>S1</th><th>S2</th><th>Année</th></tr>${rows.map((x) => `<tr><td>${esc(x.username)}</td><td>${x.s1}%</td><td>${x.s2}%</td><td class="${x.year >= 50 ? "ok" : "ko"}">${x.year}%</td></tr>`).join("")}</table>` : `<p class="muted">Aucun élève dans cette classe.</p>`}
-      <p class="muted small">Semestre = 40 % moyenne des contrôles + 60 % examen. Année = moyenne des 2 semestres. 50 % pour passer.</p>
+      ${rows.length ? `<table class="rtab"><tr><th>Élève</th><th>S1</th><th>S2</th><th>Année</th><th title="Absences">Abs</th><th title="Zéros">Zér</th></tr>${rows.map((x) => `<tr><td>${esc(x.username)}</td><td>${x.s1}%</td><td>${x.s2}%</td><td class="${x.year >= 50 && x.z1 < 2 && x.z2 < 2 ? "ok" : "ko"}">${x.year}%</td><td>${x.abs1}/${x.abs2}</td><td class="${x.z1 >= 2 || x.z2 >= 2 ? "ko" : ""}">${x.z1}/${x.z2}</td></tr>`).join("")}</table>` : `<p class="muted">Aucun élève dans cette classe.</p>`}
+      <div id="cheats"></div>
+      <p class="muted small">Semestre = 40 % moyenne des contrôles + 60 % examen. Année = moyenne des 2 semestres. 50 % pour passer. Abs et Zér : semestre 1 / semestre 2. 2 zéros dans un semestre = reprise de l'année.</p>
       <button class="btn danger" id="closeYear">✅ Clôturer l'année de cette classe</button>`);
+    db.rpc("class_cheats", { p_level: level }).then((cr) => {
+      const el = $("#cheats"); if (!el || cr.error || !(cr.data || []).length) return;
+      el.innerHTML = `<h3 class="sect">🚫 Sorties détectées</h3>` + cr.data.map((c) => `<div class="cheat"><span><b>${esc(c.username)}</b> · ${esc(c.title)}<br><small class="muted">${esc(c.reason || "")} · ${c.at ? fmtDate(c.at) : ""}</small></span><button class="btn small ghost" data-ex="${c.session_id}|${c.user_id}">Annuler le zéro</button></div>`).join("");
+      el.querySelectorAll("[data-ex]").forEach((b) => (b.onclick = async () => {
+        const [sid, uid] = b.dataset.ex.split("|");
+        const x = await db.rpc("excuse_student", { p_session: sid, p_user: uid });
+        if (x.error) return toast(clsErr(x.error.message));
+        toast("Zéro annulé ✔"); document.querySelector(".sheetbg")?.remove(); resultsSheet(level, box);
+      }));
+    });
     $("#closeYear").onclick = async () => {
-      if (!confirm(`Clôturer l'année de la ${LEVELS[level][0]} ?\nLes élèves à 50 % ou plus passent en classe supérieure, les autres reprennent. Les séances sont recopiées en brouillon pour la nouvelle année.`)) return;
+      if (!confirm(`Clôturer l'année de la ${LEVELS[level][0]} ?\nLes élèves à 50 % ou plus (et sans 2 zéros dans un semestre) passent en classe supérieure, les autres reprennent. Les séances sont recopiées en brouillon pour la nouvelle année.`)) return;
       const c = await db.rpc("close_year", { p_level: level, p_pass: 50 });
       if (c.error) return toast(clsErr(c.error.message));
       document.querySelector(".sheetbg")?.remove();
@@ -896,12 +921,33 @@
     const ends = d.ends_at ? new Date(d.ends_at).getTime() : Date.now() + d.duration_min * 60000;
     const answers = qs.map(() => -1);
     let i = 0, finished = false;
+    document.body.classList.add("exam");
+    const guard = () => {
+      clearInterval(S.beat2); document.body.classList.remove("exam");
+      document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onGone);
+    };
+    const cheatNow = async (why) => {
+      if (finished) return; finished = true; clearInterval(S.examTimer); guard();
+      try { await db.rpc("exam_cheat", { p_session: d.id, p_reason: why }); } catch (e) {}
+      v.className = "pad";
+      v.innerHTML = `<section class="card flat center"><h2>🚫 Tu as quitté l'épreuve</h2><p>Ta note est <b>0</b>. Le professeur est prévenu.</p></section><button class="btn" id="sOk">Retour à ma classe</button>`;
+      $("#sOk").onclick = back;
+    };
+    const onHide = () => { if (document.hidden) cheatNow("application quittée"); };
+    const onGone = () => { if (!finished) { try { db.rpc("exam_cheat", { p_session: d.id, p_reason: "page fermée" }); } catch (e) {} } };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onGone);
+    S.beat2 = setInterval(async () => {
+      if (finished) return;
+      try { const r = await db.rpc("exam_beat", { p_session: d.id }); if (r.data === "cheat") cheatNow("plus de signal"); } catch (e) {}
+    }, 5000);
+    S.guardOff = guard;
     const finish = async () => {
-      if (finished) return; finished = true; clearInterval(S.examTimer);
+      if (finished) return; finished = true; clearInterval(S.examTimer); guard();
       const r = await db.rpc("submit_session", { p_session: d.id, p_answers: answers });
       if (r.error) { v.innerHTML = head + `<section class="card flat"><p class="ko">${esc(clsErr(r.error.message))}</p></section><button class="btn" id="sOk">Retour</button>`; $("#sBack").onclick = back; $("#sOk").onclick = back; return; }
       const x = r.data;
-      v.innerHTML = `<section class="card flat center"><h2>${x.pct >= 50 ? "🎉" : "💪"} ${x.score} / ${x.total}</h2><p>Ta note : <b>${x.pct}%</b></p><p class="muted">Elle compte dans ta moyenne du semestre.</p></section><button class="btn" id="sOk">Retour à ma classe</button>`;
+      v.innerHTML = `<section class="card flat center"><h2>${x.cheated ? "🚫" : x.pct >= 50 ? "🎉" : "💪"} ${x.score} / ${x.total}</h2><p>Ta note : <b>${x.pct}%</b></p><p class="muted">Elle compte dans ta moyenne du semestre.</p></section><button class="btn" id="sOk">Retour à ma classe</button>`;
       $("#sOk").onclick = back;
     };
     const draw = () => {
@@ -920,7 +966,7 @@
       const el = $("#tm"); if (el) el.textContent = `⏱ ${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
       if (left <= 0) finish();
     };
-    if (!qs.length) { v.innerHTML = head + `<p class="muted center">Cette épreuve n'a pas de questions.</p>`; $("#sBack").onclick = back; return; }
+    if (!qs.length) { guard(); v.innerHTML = head + `<p class="muted center">Cette épreuve n'a pas de questions.</p>`; $("#sBack").onclick = back; return; }
     draw();
     S.examTimer = setInterval(tick, 1000);
   }
@@ -1008,15 +1054,14 @@
   function learnView() {
     const v = $("#view");
     v.innerHTML = `
-      <div class="seg"><button data-sub="class" class="${S.sub === "class" || !S.sub ? "active" : ""}">🏫 Ma classe</button><button data-sub="quiz" class="${S.sub === "quiz" ? "active" : ""}">🧠 Quiz</button><button data-sub="duel" class="${S.sub === "duel" ? "active" : ""}">⚔️ Duels</button></div>
+      <div class="seg"><button data-sub="class" class="${S.sub === "class" || !S.sub ? "active" : ""}">🏫 Ma classe</button><button data-sub="duel" class="${S.sub === "duel" ? "active" : ""}">⚔️ Duels</button></div>
       <div id="lbody"></div>`;
     v.querySelectorAll("[data-sub]").forEach((b) => (b.onclick = () => { S.sub = b.dataset.sub; learnView(); }));
     const box = $("#lbody");
     if (S.sub === "duel") {
       if (!curGroup()) box.innerHTML = `<section class="card flat"><p>Les duels se jouent entre amis d'un même groupe.</p><button class="btn" id="g2">Créer ou rejoindre un groupe</button></section>`, ($("#g2").onclick = () => go("friends"));
       else duelView(box);
-    } else if (S.sub === "quiz") quizHome(box);
-    else classView(box);
+    } else classView(box);
   }
 
   function quizHome(box) {
@@ -1107,43 +1152,52 @@
     return data || [];
   }
 
+  const roleLabel = (m) => m.role === "admin" ? "Administrateur" : m.role === "teacher" ? "Professeur" : `Élève · Classe ${m.level || "A"}`;
   function friendsView() {
     const v = $("#view");
     const g = curGroup();
     const forms = `
       <section class="card flat">
-        <h3>${g ? "Autre groupe" : "Commencer"}</h3>
         <form id="createForm" class="inline"><input name="name" required minlength="3" maxlength="30" placeholder="Nom du nouveau groupe"><button class="btn">Créer</button></form>
         <form id="joinForm" class="inline"><input name="code" required maxlength="8" placeholder="Code d'invitation" style="text-transform:uppercase"><button class="btn ghost">Rejoindre</button></form>
       </section>`;
-    if (!g) {
-      v.innerHTML = `<h2>Mes amis</h2><p>Crée un groupe et partage son code à tes amis, ou rejoins celui d'un ami.</p>` + forms;
-      bindGroupForms();
-      return;
-    }
     v.innerHTML = `
-      <div class="ghead">
+      ${g ? `<div class="ghead">
         ${S.groups.length > 1 ? `<select id="gsel">${S.groups.map((x) => `<option value="${x.id}" ${x.id === g.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : `<h2>${esc(g.name)}</h2>`}
-        <button class="pill code" id="copyCode">Code : ${esc(g.code)} 📋</button>
-      </div>
-      <section class="card flat"><h3>🏆 Classement</h3><div id="members"><p class="muted">Chargement…</p></div></section>
-      <details class="more"><summary>Créer / rejoindre un autre groupe</summary>${forms}</details>`;
+        <button class="pill code" id="copyCode">Code : ${esc(g.code)} 📋</button></div>` : `<p>Crée un groupe et partage son code à tes amis, ou rejoins celui d'un ami.</p>`}
+      <section class="card flat"><h3>👥 Membres de HOS</h3>
+        <input id="mSearch" type="search" placeholder="🔍 Rechercher un nom ou un domaine" autocomplete="off">
+        <div class="mchips" id="mChips"></div>
+        <div id="members"><p class="muted">Chargement…</p></div></section>
+      <details class="more" ${g ? "" : "open"}><summary>${g ? "Créer / rejoindre un autre groupe" : "Créer ou rejoindre un groupe"}</summary>${forms}</details>`;
     if ($("#gsel")) $("#gsel").onchange = (e) => { S.gid = e.target.value; try { localStorage.setItem("hos_gid", S.gid); } catch (x) {} go("friends"); };
-    $("#copyCode").onclick = async () => {
+    if ($("#copyCode")) $("#copyCode").onclick = async () => {
       const text = `Rejoins mon groupe House of Success avec le code : ${g.code}`;
       try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(g.code); toast("Code copié !"); } } catch (e) {}
     };
     bindGroupForms();
-    fetchLeaderboard().then((rows) => {
-      const box = $("#members");
-      if (!box || S.tab !== "friends") return;
-      const medals = ["🥇", "🥈", "🥉"];
-      box.innerHTML = rows.length ? `<ol class="rank">` + rows.map((r, i) => `
-        <li class="${r.user_id === S.user.id ? "me" : ""}"><span>${medals[i] || i + 1}</span><b class="link2" data-prof="${r.user_id}">${esc(r.username)}</b>
-        <small>${r.week_points} cette semaine</small><em>${r.total_points} pts</em>
-        ${r.user_id !== S.user.id ? `<button class="btn small" data-duel="${r.user_id}">⚔️</button>` : ""}</li>`).join("") + `</ol>` : `<p class="muted">Aucun score pour l'instant.</p>`;
+    let all = [], mine = new Set(), flt = "";
+    const draw = () => {
+      const box = $("#members"); if (!box) return;
+      const q = ($("#mSearch").value || "").toLowerCase().trim();
+      const list = all.filter((m) => (!flt || m.field === flt) && (!q || [m.username, m.full_name, m.field].some((x) => (x || "").toLowerCase().includes(q))));
+      box.innerHTML = list.length ? list.map((m) => `
+        <div class="mem"><span data-prof="${m.id}">${avatar(m.username, 44, m.avatar_url)}</span>
+          <div class="mi"><b class="link2" data-prof="${m.id}">${esc(m.username)}</b>${m.full_name ? ` <small class="muted">${esc(m.full_name)}</small>` : ""}
+            <div class="muted small">${m.field ? esc(m.field) + " · " : ""}<span class="role ${m.role}">${esc(roleLabel(m))}</span></div></div>
+          ${m.id !== S.user.id && mine.has(m.id) ? `<button class="btn small ghost" data-msg="${m.id}">💬</button>` : ""}</div>`).join("") : `<p class="muted">Personne ne correspond.</p>`;
       box.querySelectorAll("[data-prof]").forEach((b) => (b.onclick = () => openProfile(b.dataset.prof)));
-      box.querySelectorAll("[data-duel]").forEach((b) => (b.onclick = () => { S.duelFriend = b.dataset.duel; S.sub = "duel"; go("learn"); }));
+      box.querySelectorAll("[data-msg]").forEach((b) => (b.onclick = () => { S.dmWith = b.dataset.msg; S.prev = "friends"; go("dm"); }));
+    };
+    Promise.all([db.rpc("members"), S.gid ? db.from("group_members").select("user_id").eq("group_id", S.gid) : Promise.resolve({ data: [] })]).then(([r, gm]) => {
+      if (S.tab !== "friends" || !$("#members")) return;
+      if (r.error) { $("#members").innerHTML = `<p class="ko">Liste indisponible.</p><p class="muted">Lance <code>rules.sql</code> dans Supabase.</p>`; return; }
+      all = r.data || []; mine = new Set((gm.data || []).map((x) => x.user_id));
+      const fields = [...new Set(all.map((m) => m.field).filter(Boolean))].sort();
+      $("#mChips").innerHTML = [["", "Tous"], ...fields.map((f) => [f, f])].map(([k, l]) => `<button class="chip ${k === flt ? "on" : ""}" data-f="${esc(k)}">${esc(l)}</button>`).join("");
+      $("#mChips").querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => { flt = b.dataset.f; $("#mChips").querySelectorAll("[data-f]").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
+      $("#mSearch").oninput = draw;
+      draw();
     });
   }
 
