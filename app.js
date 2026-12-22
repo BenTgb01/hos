@@ -1227,7 +1227,7 @@
         <div class="cover"></div>
         <div class="pav">${avatar(S.profile.username, 84, S.profile.avatar_url)}</div>
         <h2>${esc(S.profile.username)}</h2><p class="muted">${esc(S.user.email || "")}</p>
-        <div class="stats"><div class="stat"><b>${S.stats.points}</b><span>points</span></div><div class="stat"><b>${S.stats.streak} 🔥</b><span>série</span></div></div>
+        ${S.profile.field ? `<p class="center"><span class="role">${esc(S.profile.field)}</span></p>` : ""}
         ${g ? `<p class="muted">Groupe : <b>${esc(g.name)}</b></p>` : ""}
       </section>
       <button class="btn" id="myProfile">👤 Voir et modifier mon profil</button>
