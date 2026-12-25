@@ -1,0 +1,96 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Salle de Noël · HOS</title>
+<style>
+:root{--r:#d7263d;--b:#1877f2;--d:#0b3a99}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;background:radial-gradient(circle at 50% 10%,#3a8dff,#1259d6 45%,#082a73);overflow-x:hidden}
+.frame{position:fixed;inset:0;border:12px solid;border-image:repeating-linear-gradient(135deg,#d7263d 0 16px,#fff 16px 32px) 12;pointer-events:none;z-index:5}
+main{max-width:520px;margin:0 auto;padding:34px 22px 40px;text-align:center;position:relative;z-index:2}
+.logo{font:900 64px/1 "Arial Black",Impact,sans-serif;font-style:italic;color:#fff;-webkit-text-stroke:0;text-shadow:3px 3px 0 var(--r),-2px -2px 0 var(--r),2px -2px 0 var(--r),-2px 2px 0 var(--r);position:relative;display:inline-block}
+.logo .hat{position:absolute;right:-46px;top:-26px;font-size:40px;transform:rotate(22deg);text-shadow:none}
+h1{margin:20px 0 6px;font-size:34px}
+p{line-height:1.45;margin:8px 0}
+.card{background:#fff;color:var(--d);border-radius:22px;padding:22px 18px;margin:20px 0;box-shadow:0 8px 0 #b3122a,0 20px 40px #0005}
+.card small{display:block;color:var(--r);font-weight:800;letter-spacing:2px;font-size:13px}
+.big{font:900 46px/1.1 "Arial Black",Impact,sans-serif;margin:8px 0}
+input{width:100%;padding:14px;border-radius:14px;border:2px solid #cfd8ea;font-size:17px;margin:10px 0;text-align:center}
+button,.btn{display:inline-block;width:100%;border:0;border-radius:16px;padding:16px;font-size:19px;font-weight:800;background:var(--r);color:#fff;cursor:pointer;text-decoration:none}
+.ghost{background:#ffffff26;margin-top:12px;font-size:15px;padding:12px}
+.muted{opacity:.85;font-size:14px}
+#room{position:fixed;inset:12px;z-index:4;background:#000;border-radius:6px;display:none}
+#room.on{display:block}
+#bar{position:absolute;top:0;left:0;right:0;height:40px;background:#082a73;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:14px}
+#bar button{width:auto;padding:6px 12px;font-size:14px;border-radius:10px}
+#jitsi{position:absolute;top:40px;left:0;right:0;bottom:0}
+.snow{position:fixed;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+.snow span{position:absolute;top:-30px;color:#fff;text-shadow:0 0 4px #8cf;animation:f linear infinite}
+@keyframes f{to{transform:translate(30px,110vh) rotate(300deg)}}
+.hid{display:none}
+</style></head><body>
+<div class="snow" id="sn"></div><div class="frame"></div>
+<main>
+  <div class="logo">hos<span class="hat">🎅</span></div>
+  <h1>🎄 Salle de Noël</h1>
+  <p>Vidéo, audio et messages écrits, entre nous. Rien n'est enregistré.</p>
+
+  <div class="card" id="wait" hidden>
+    <small>OUVERTURE DANS</small><div class="big" id="cd">--</div>
+    <p id="openAt" class="muted"></p>
+  </div>
+
+  <div class="card" id="live" hidden>
+    <small>LA SALLE EST OUVERTE 🎉</small>
+    <p style="font-weight:700">Écris ton prénom puis entre.</p>
+    <input id="nm" maxlength="30" placeholder="Ton prénom" autocomplete="given-name">
+    <button id="go">Entrer dans la salle</button>
+    <p class="muted" id="left" style="color:#444"></p>
+  </div>
+
+  <div class="card" id="over" hidden>
+    <small>C'EST FINI</small>
+    <div class="big" style="font-size:30px">La salle de Noël est fermée 🎁</div>
+    <p>Merci d'être venus. Joyeux Noël à tous les membres de House of Success !</p>
+  </div>
+
+  <p class="muted">Salle privée : ne partage le lien qu'avec tes amis. Elle disparaît automatiquement après 24 heures.</p>
+  <p class="muted">Conseil : utilise le Wi-Fi si tu peux, la vidéo consomme beaucoup de données.</p>
+</main>
+<div id="room"><div id="bar"><span>🎄 Salle de Noël</span><button class="ghost" id="quit">Quitter</button></div><div id="jitsi"></div></div>
+<script src="config.js"></script>
+<script>
+const C=window.NOEL,$=s=>document.querySelector(s);
+const opens=new Date(C.opens).getTime(),closes=new Date(C.closes).getTime();
+for(let i=0;i<36;i++){const s=document.createElement('span');s.textContent=['❄','❅','❆'][i%3];s.style.left=(i*53%100)+'%';s.style.fontSize=(12+i%4*7)+'px';s.style.animationDuration=(7+i%5*2)+'s';s.style.animationDelay='-'+(i*1.7%9)+'s';s.style.opacity=.5+i%3*.2;$('#sn').appendChild(s)}
+const pad=n=>String(n).padStart(2,'0');
+const fmt=ms=>{const s=Math.max(0,Math.floor(ms/1000));return `${pad(Math.floor(s/3600))}:${pad(Math.floor(s%3600/60))}:${pad(s%60)}`};
+const dt=new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit',timeZone:'Africa/Porto-Novo'});
+let api=null,state='';
+function tick(){
+  const now=Date.now();
+  const st=now<opens?'wait':now<closes?'live':'over';
+  if(st!==state){state=st;$('#wait').hidden=st!=='wait';$('#live').hidden=st!=='live';$('#over').hidden=st!=='over';
+    if(st==='over')leave();}
+  if(st==='wait'){$('#cd').textContent=fmt(opens-now);$('#openAt').textContent='Ouverture : '+dt.format(opens)+' (heure du Bénin)';}
+  if(st==='live')$('#left').textContent='Ferme dans '+fmt(closes-now);
+}
+function leave(){try{api&&api.dispose()}catch(e){}api=null;$('#jitsi').innerHTML='';$('#room').classList.remove('on')}
+$('#quit').onclick=leave;
+$('#go').onclick=()=>{
+  const name=($('#nm').value||'Invité').trim();
+  const room=C.room;
+  $('#room').classList.add('on');
+  const fallback=`https://meet.jit.si/${room}#userInfo.displayName=%22${encodeURIComponent(name)}%22`;
+  const s=document.createElement('script');s.src='https://meet.jit.si/external_api.js';
+  s.onload=()=>{try{
+    api=new JitsiMeetExternalAPI('meet.jit.si',{roomName:room,parentNode:$('#jitsi'),width:'100%',height:'100%',lang:'fr',
+      userInfo:{displayName:name},
+      configOverwrite:{prejoinPageEnabled:false,startWithAudioMuted:true,disableDeepLinking:true,subject:'Salle de Noël HOS'},
+      interfaceConfigOverwrite:{MOBILE_APP_PROMO:false}});
+  }catch(e){location.href=fallback}};
+  s.onerror=()=>{location.href=fallback};
+  document.head.appendChild(s);
+};
+tick();setInterval(tick,1000);
+</script></body></html>
